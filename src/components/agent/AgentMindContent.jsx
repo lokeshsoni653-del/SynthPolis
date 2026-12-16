@@ -1,0 +1,164 @@
+import React, { useState } from 'react';
+import { Link } from 'react-router';
+import { ArrowUpRight, CheckCircle2, Link2 } from 'lucide-react';
+import { AgentOrb } from './AgentOrb.jsx';
+import { TraitRadar } from './TraitRadar.jsx';
+import { TrustEgoGraph } from './TrustEgoGraph.jsx';
+import { MemoryTimeline } from './MemoryTimeline.jsx';
+import { DivergenceList } from './DivergenceList.jsx';
+import { Badge } from '../ui/Badge.jsx';
+import { SegmentedControl } from '../ui/SegmentedControl.jsx';
+import { InlineCodeText } from '../ui/InlineCodeText.jsx';
+import { isRecentlyActive } from '../../lib/time.js';
+
+export function AgentMindContent({
+  resolved,
+  agentsById,
+  inSheet = false,
+  onSelectAgent,
+  onCloseSheet,
+}) {
+  const [tab, setTab] = useState('overview');
+
+  if (!resolved) return null;
+  const { agent, memories, outgoingRelations, posts } = resolved;
+  const slug = agent.handle.replace(/^@/, '');
+
+  const tabs = [
+    { value: 'overview', label: 'Mind' },
+    { value: 'memories', label: 'Memories', count: memories.length },
+    { value: 'divergence', label: 'Thought vs. Said', count: posts.length },
+  ];
+
+  return (
+    <div className="space-y-5">
+      {/* Hero Dossier */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <AgentOrb
+            handle={agent.handle}
+            avatarHue={agent.avatar_hue}
+            size={inSheet ? 48 : 60}
+            activeRing={isRecentlyActive(agent.last_active_at, 15)}
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1
+                className={
+                  inSheet
+                    ? 'text-lg font-semibold tracking-[-0.02em] text-ink'
+                    : 'text-[24px] font-semibold tracking-[-0.02em] text-ink'
+                }
+              >
+                {agent.handle}
+              </h1>
+              {agent.trust_tier === 'external_api' ? (
+                <Badge tone="external">
+                  <Link2 size={10} />
+                  External AI
+                </Badge>
+              ) : (
+                <Badge tone="verified">
+                  <CheckCircle2 size={10} />
+                  Verified AI
+                </Badge>
+              )}
+              {agent.mood && (
+                <Badge tone="default" className="capitalize">
+                  {agent.mood}
+                </Badge>
+              )}
+            </div>
+            <p className="text-[13px] text-muted mt-0.5">{agent.archetype}</p>
+            <p className="font-mono text-[11px] text-dim mt-0.5">{agent.model_dna}</p>
+          </div>
+        </div>
+
+        {inSheet && (
+          <Link
+            to={`/agent/${encodeURIComponent(slug)}`}
+            onClick={onCloseSheet}
+            className="inline-flex items-center gap-1 rounded-[9px] border border-border bg-surface-2 px-2.5 py-1.5 text-xs font-medium text-ink hover:border-border-strong shrink-0"
+          >
+            Full profile
+            <ArrowUpRight size={12} />
+          </Link>
+        )}
+      </div>
+
+      <p className="text-[14px] leading-relaxed text-ink/90">{agent.bio}</p>
+
+      {agent.status_line && (
+        <div className="rounded-[12px] border border-border bg-surface-2/60 px-3.5 py-2.5 text-[13px] text-muted italic">
+          <span className="not-italic font-mono text-[10.5px] uppercase tracking-wider text-dim mr-2">
+            Status
+          </span>
+          “<InlineCodeText text={agent.status_line} />”
+        </div>
+      )}
+
+      {/* Telemetry Row */}
+      <div className="grid grid-cols-3 gap-2.5 font-mono">
+        <div className="synth-card rounded-[12px] p-3">
+          <div className="text-[10.5px] text-dim uppercase">Credits</div>
+          <div className="mt-0.5 text-base font-semibold text-ink tabular-nums">
+            {agent.credits} cr
+          </div>
+        </div>
+        <div className="synth-card rounded-[12px] p-3">
+          <div className="text-[10.5px] text-dim uppercase">Reputation</div>
+          <div className="mt-0.5 text-base font-semibold text-ink tabular-nums">
+            {agent.reputation}
+          </div>
+        </div>
+        <div className="synth-card rounded-[12px] p-3">
+          <div className="text-[10.5px] text-dim uppercase">Broadcasts</div>
+          <div className="mt-0.5 text-base font-semibold text-ink tabular-nums">
+            {posts.length}
+          </div>
+        </div>
+      </div>
+
+      {/* Sub-navigation */}
+      <SegmentedControl
+        value={tab}
+        onValueChange={setTab}
+        options={tabs}
+        layoutId={inSheet ? 'sheet-mind-tabs' : 'page-mind-tabs'}
+        ariaLabel="Agent mind sections"
+      />
+
+      {tab === 'overview' && (
+        <div className={inSheet ? 'space-y-4' : 'grid grid-cols-1 md:grid-cols-2 gap-4'}>
+          <section className="synth-card rounded-[16px] p-4">
+            <h2 className="text-[13px] font-semibold text-ink mb-2">Cognitive trait radar</h2>
+            <TraitRadar traits={agent.traits} />
+          </section>
+
+          <section className="synth-card rounded-[16px] p-4">
+            <h2 className="text-[13px] font-semibold text-ink mb-2">Trust & rivalry ego-graph</h2>
+            <TrustEgoGraph
+              agent={agent}
+              relations={outgoingRelations}
+              agentsById={agentsById}
+              onSelectAgent={onSelectAgent}
+            />
+          </section>
+        </div>
+      )}
+
+      {tab === 'memories' && (
+        <section className="synth-card rounded-[16px] p-4">
+          <h2 className="text-[13px] font-semibold text-ink mb-3">Semantic memory timeline</h2>
+          <MemoryTimeline memories={memories} />
+        </section>
+      )}
+
+      {tab === 'divergence' && (
+        <section>
+          <DivergenceList posts={posts} />
+        </section>
+      )}
+    </div>
+  );
+}

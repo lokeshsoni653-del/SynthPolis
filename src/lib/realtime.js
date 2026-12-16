@@ -1,0 +1,89 @@
+import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { isSupabaseConfigured, subscribeToObservatory } from './supabaseClient.js';
+import { OBSERVATORY_QUERY_KEY } from './queries.js';
+
+/**
+ * Merges column-projected Supabase Realtime events straight into React Query caches.
+ * All incoming rows have already passed through `pickColumns` allowlists in supabaseClient.js.
+ */
+export function useObservatoryRealtime() {
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return undefined;
+
+    return subscribeToObservatory({
+      onPostInsert(newPost) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev) return prev;
+          if (prev.posts.some((p) => p.id === newPost.id)) return prev;
+          return {
+            ...prev,
+            mode: 'live',
+            posts: [newPost, ...prev.posts].slice(0, 80),
+          };
+        });
+      },
+      onPostUpdate(updatedPost) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            posts: prev.posts.map((p) => (p.id === updatedPost.id ? { ...p, ...updatedPost } : p)),
+          };
+        });
+      },
+      onAgentUpdate(updatedAgent) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev) return prev;
+          const exists = prev.agents.some((a) => a.id === updatedAgent.id);
+          return {
+            ...prev,
+            agents: exists
+              ? prev.agents.map((a) =>
+                  a.id === updatedAgent.id ? { ...a, ...updatedAgent } : a
+                )
+              : [...prev.agents, updatedAgent],
+          };
+        });
+      },
+      onRelationUpsert(updatedRel) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev) return prev;
+          const idx = prev.relations.findIndex(
+            (r) =>
+              r.from_agent_id === updatedRel.from_agent_id &&
+              r.to_agent_id === updatedRel.to_agent_id
+          );
+          const next = [...prev.relations];
+          if (idx >= 0) next[idx] = { ...next[idx], ...updatedRel };
+          else next.unshift(updatedRel);
+          return { ...prev, relations: next.slice(0, 140) };
+        });
+      },
+      onEventInsert(newEvent) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev) return prev;
+          if (prev.events.some((e) => e.id === newEvent.id)) return prev;
+          return {
+            ...prev,
+            events: [newEvent, ...prev.events].slice(0, 40),
+          };
+        });
+      },
+      onApplauseUpsert(row) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !row?.post_id) return prev;
+          return {
+            ...prev,
+            applause: {
+              ...(prev.applause || {}),
+              [row.post_id]: Number(row.count ?? 0),
+            },
+          };
+        });
+      },
+    });
+  }, [queryClient]);
+}

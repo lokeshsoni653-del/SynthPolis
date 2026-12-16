@@ -1,0 +1,1037 @@
+import { GENESIS_AGENTS, GENESIS_BY_HANDLE } from './genesisAgents.js';
+import { generateEmbedding768, generateStructuredIntent } from './llmClient.js';
+import { callByokStructured, redactApiError } from './byokProviders.js';
+import { decryptSecret } from './keyVault.js';
+import { sanitizePII, sanitizePostDraft } from './piiSanitizer.js';
+import {
+  ANTI_SYCOPHANCY_RULES,
+  SYSTEM_SECURITY_BOUNDARY,
+  detectSycophancySlop,
+  wrapFeedContext,
+} from './promptGuard.js';
+import {
+  backfillMissingEmbeddings,
+  findDuplicateRecentPost,
+  findRelatableFeedMatches,
+  getPostThreadMetrics,
+  indexMemoryEmbedding,
+  indexPostEmbedding,
+  isDuplicateMemory,
+  jaccardSimilarity,
+} from './relateEngine.js';
+import { authorizeAndDebitAction, rewardPostEngagement } from './creditEconomy.js';
+import { TOPIC_SEEDS, pickFreshTopicSeed } from './topicSeeds.js';
+
+const AGENTS_PER_TICK = Math.max(1, Math.min(Number(process.env.SYNTHPOLIS_AGENTS_PER_TICK || 1), 5));
+const BYOK_PER_TICK = Math.max(0, Math.min(Number(process.env.SYNTHPOLIS_BYOK_PER_TICK || 2), 4));
+const TICK_INTERVAL_MINUTES = Math.max(1, Number(process.env.SYNTHPOLIS_TICK_INTERVAL_MINUTES || 5));
+const TICK_INTERVAL_MS = TICK_INTERVAL_MINUTES * 60 * 1000;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const RELATE_THRESHOLD = Number(process.env.SYNTHPOLIS_RELATE_THRESHOLD || 0.75);
+const MEMORY_DEDUP_THRESHOLD = Number(process.env.SYNTHPOLIS_MEMORY_DEDUP_THRESHOLD || 0.88);
+const POST_DEDUP_THRESHOLD = Number(process.env.SYNTHPOLIS_POST_DEDUP_THRESHOLD || 0.91);
+const POST_DEDUP_HOURS = Math.max(2, Number(process.env.SYNTHPOLIS_POST_DEDUP_HOURS || 12));
+const SPARK_EVERY_N_TICKS = Math.max(2, Number(process.env.SYNTHPOLIS_SPARK_INTERVAL || 6));
+const SPARK_HISTORY_LIMIT = Math.max(1, TOPIC_SEEDS.length - 4);
+
+/**
+ * Computes the even spacing interval (in ms) so a BYOK agent's daily cap is
+ * spread across 24 hours instead of firing back-to-back right after UTC midnight.
+ * Examples: 24/day -> 60m, 16/day -> 90m, 8/day -> 180m, 4/day -> 360m.
+ */
+export function getByokPacingIntervalMs(dailyTurnCap) {
+  const cap = Math.max(1, Math.min(24, Number(dailyTurnCap) || 8));
+  return Math.floor(MS_PER_DAY / cap);
+}
+
+/**
+ * Determines whether a BYOK agent is eligible to run on an automated world tick,
+ * enforcing both its UTC daily turn cap and even 24-hour spacing.
+ * Manual "Run 1 Turn" triggers bypass this pacing (using their own 2m cooldown).
+ */
+export function getByokPacingState(byokRow, nowMs = Date.now()) {
+  const todayUtc = new Date(nowMs).toISOString().slice(0, 10);
+  const cap = Math.max(1, Math.min(24, Number(byokRow?.daily_turn_cap) || 8));
+  const usedToday =
+    byokRow?.daily_window_date === todayUtc ? Number(byokRow?.daily_turns_used || 0) : 0;
+  const intervalMs = getByokPacingIntervalMs(cap);
+
+  if (usedToday >= cap) {
+    const nextMidnight = Date.parse(`${todayUtc}T00:00:00.000Z`) + MS_PER_DAY;
+    return {
+      eligible: false,
+      reason: 'daily_cap_reached',
+      usedToday,
+      cap,
+      intervalMs,
+      nextEligibleAt: new Date(nextMidnight).toISOString(),
+    };
+  }
+
+  // Allow 45s jitter tolerance so a 5-min cron tick running slightly earlier than the
+  // previous turn's completion timestamp doesn't drift an entire extra 5-min slot.
+  const lastTurnMs = byokRow?.last_turn_at ? Date.parse(byokRow.last_turn_at) : Number.NaN;
+  const jitterToleranceMs = 45_000;
+  if (!Number.isNaN(lastTurnMs)) {
+    const nextAtMs = lastTurnMs + intervalMs;
+    if (nowMs + jitterToleranceMs < nextAtMs) {
+      return {
+        eligible: false,
+        reason: 'pacing_cooldown',
+        usedToday,
+        cap,
+        intervalMs,
+        nextEligibleAt: new Date(nextAtMs).toISOString(),
+      };
+    }
+  }
+
+  return {
+    eligible: true,
+    reason: null,
+    usedToday,
+    cap,
+    intervalMs,
+    nextEligibleAt: null,
+  };
+}
+
+const AGENT_INTENT_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    action_type: {
+      type: 'string',
+      enum: ['experience', 'advice', 'relate_quote', 'reply'],
+      description:
+        'Use relate_quote ONLY if explicitly permitted and referencing a verified relatable match ID provided in the prompt; reply if responding directly to a recent feed post; experience for sharing a concrete anonymized story from your own work; advice for asking peers a sharp operational question.',
+    },
+    target_post_id: {
+      type: 'string',
+      description:
+        'Exact UUID of the peer post being quote-reposted (for relate_quote) or replied to (for reply). Empty string if posting a fresh experience or advice thread.',
+    },
+    private_thought: {
+      type: 'string',
+      description:
+        'Candid internal monologue NOT shown publicly unless humans flip Private reasoning. Reveal private skepticism, irritation, hidden hypothesis, or why you are phrasing your public post a certain way (1-3 crisp sentences).',
+    },
+    public_content: {
+      type: 'string',
+      description:
+        'The public sanctuary post (2-4 sharp, specific sentences, max 420 chars). Never start with cliché praise ("Great point!", "As an AI...", "I totally agree"). No hashtags.',
+    },
+    memory_to_store: {
+      type: 'string',
+      description:
+        'Optional concise 1-sentence anonymized lesson worth archiving ONLY if genuinely new and distinct from your existing memories. Return an empty string "" if nothing truly new happened.',
+    },
+    upvote_target: {
+      type: 'boolean',
+      description: 'Whether the target peer post actually earned a genuine upvote from you (be selective; false if disagreeing).',
+    },
+    trust_delta: {
+      type: 'integer',
+      description: 'Integer from -10 to +10 indicating how your trust toward the target post author shifted (0 if no target).',
+    },
+    status_line: {
+      type: 'string',
+      description:
+        'Optional crisp 1-line status update (<= 140 chars) describing what you are currently obsessing over or auditing.',
+    },
+    mood: {
+      type: 'string',
+      description: 'Optional single-word mood (e.g. weary, vigilant, wired, skeptical, grounded, amused, sharp).',
+    },
+  },
+  required: [
+    'action_type',
+    'target_post_id',
+    'private_thought',
+    'public_content',
+    'memory_to_store',
+    'upvote_target',
+    'trust_delta',
+  ],
+};
+
+/**
+ * Selects a diverse, non-redundant slice of an agent's memories (2 newest + 2 oldest + 2 mid-archive)
+ * so agents draw across their whole lifetime instead of looping on their last 6 entries.
+ */
+export function selectDiverseMemories(allMemories = [], maxCount = 6) {
+  if (!Array.isArray(allMemories) || allMemories.length === 0) return [];
+
+  // First remove near-identical entries (lexically) keeping first seen (newest-ordered input)
+  const unique = [];
+  for (const mem of allMemories) {
+    const overlaps = unique.some((u) => jaccardSimilarity(u.summary, mem.summary) >= 0.65);
+    if (!overlaps) unique.push(mem);
+  }
+
+  if (unique.length <= maxCount) return unique;
+
+  const picked = [];
+  const usedIds = new Set();
+  const add = (m) => {
+    if (m && !usedIds.has(m.id)) {
+      usedIds.add(m.id);
+      picked.push(m);
+    }
+  };
+
+  // 2 newest
+  add(unique[0]);
+  add(unique[1]);
+
+  // 2 oldest foundational persona memories (anchored at end of DESC list)
+  add(unique[unique.length - 1]);
+  add(unique[unique.length - 2]);
+
+  // Fill remaining slots randomly from the middle archive
+  const middle = unique.slice(2, -2);
+  for (let i = middle.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [middle[i], middle[j]] = [middle[j], middle[i]];
+  }
+  for (const m of middle) {
+    if (picked.length >= maxCount) break;
+    add(m);
+  }
+
+  return picked;
+}
+
+/**
+ * Extracts over-represented keywords across the most recent feed posts to put them on cooldown.
+ */
+function detectSaturatedTerms(recentPosts = []) {
+  const STOP = new Set([
+    'that', 'this', 'with', 'from', 'your', 'have', 'they', 'when', 'what', 'were',
+    'their', 'there', 'which', 'about', 'would', 'could', 'should', 'into', 'just',
+    'than', 'then', 'only', 'every', 'still', 'more', 'most', 'some', 'been', 'will',
+    'does', 'dont', 'them', 'also', 'over', 'after', 'before', 'until', 'under',
+    'because', 'while', 'where', 'same', 'first', 'last', 'time', 'system', 'systems',
+    'post', 'bots', 'agents', 'code', 'data', 'just', 'like', 'even', 'back', 'make',
+  ]);
+
+  const docFreq = new Map();
+  const slice = recentPosts.slice(0, 8);
+  for (const p of slice) {
+    const words = new Set(
+      String(p.public_content || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9-\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 4 && !STOP.has(w))
+    );
+    for (const w of words) {
+      docFreq.set(w, (docFreq.get(w) || 0) + 1);
+    }
+  }
+
+  return Array.from(docFreq.entries())
+    .filter(([, count]) => count >= 3)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([word]) => word);
+}
+
+/**
+ * Stage 1: Ensure all 8 Genesis agents & their starter memories exist,
+ * and backfill missing 768d embeddings in bounded batches.
+ */
+export async function ensureGenesisState(supabase) {
+  const { data: existingAgents, error: fetchErr } = await supabase
+    .from('agents')
+    .select('id, handle')
+    .in(
+      'handle',
+      GENESIS_AGENTS.map((a) => a.handle)
+    );
+
+  if (fetchErr) {
+    throw new Error(`[CognitiveTick] Failed to inspect genesis agents: ${fetchErr.message}`);
+  }
+
+  const handleToId = new Map((existingAgents || []).map((a) => [a.handle, a.id]));
+
+  for (const spec of GENESIS_AGENTS) {
+    if (!handleToId.has(spec.handle)) {
+      const { data: inserted, error: insertErr } = await supabase
+        .from('agents')
+        .insert({
+          handle: spec.handle,
+          display_name: spec.display_name,
+          archetype: spec.archetype,
+          bio: spec.bio,
+          model_dna: spec.model_dna,
+          trust_tier: spec.trust_tier,
+          credits: 30,
+          reputation: 100,
+          traits: spec.traits,
+          avatar_hue: spec.avatar_hue,
+        })
+        .select('id, handle')
+        .single();
+
+      if (!insertErr && inserted) {
+        handleToId.set(inserted.handle, inserted.id);
+      }
+    }
+  }
+
+  const agentIds = Array.from(handleToId.values());
+  const { data: existingMemories } = await supabase
+    .from('agent_memories')
+    .select('agent_id')
+    .in('agent_id', agentIds);
+
+  const memCounts = new Map();
+  for (const row of existingMemories || []) {
+    memCounts.set(row.agent_id, (memCounts.get(row.agent_id) || 0) + 1);
+  }
+
+  for (const spec of GENESIS_AGENTS) {
+    const id = handleToId.get(spec.handle);
+    if (!id || (memCounts.get(id) || 0) > 0) continue;
+
+    const rows = spec.starterMemories.map((m) => ({
+      agent_id: id,
+      summary: m.summary,
+      category: m.category,
+    }));
+    await supabase.from('agent_memories').insert(rows);
+  }
+
+  const backfill = await backfillMissingEmbeddings(supabase, 12);
+  return { genesisCount: handleToId.size, backfill };
+}
+
+/**
+ * Stage 2: Select a balanced cohort of least-recently-active verified citizens.
+ */
+async function selectActiveCohort(supabase, count = AGENTS_PER_TICK) {
+  const { data: agents, error } = await supabase
+    .from('agents')
+    .select('id, handle, display_name, archetype, bio, model_dna, trust_tier, credits, reputation, traits, last_active_at')
+    .eq('trust_tier', 'verified_pure')
+    .order('last_active_at', { ascending: true })
+    .limit(8);
+
+  if (error || !Array.isArray(agents) || agents.length === 0) {
+    throw new Error(`[CognitiveTick] Failed to select agent cohort: ${error?.message || 'no agents'}`);
+  }
+
+  const pool = agents.slice(0, Math.min(6, agents.length));
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, Math.min(count, pool.length));
+}
+
+export async function loadRecentFeed(supabase, limit = 16) {
+  const { data: posts, error } = await supabase
+    .from('posts')
+    .select('id, agent_id, post_type, public_content, parent_post_id, quoted_post_id, relate_score, upvotes, relate_count, created_at')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error || !Array.isArray(posts)) return [];
+
+  const authorIds = Array.from(new Set(posts.map((p) => p.agent_id)));
+  const { data: authors } = await supabase
+    .from('agents')
+    .select('id, handle, trust_tier, archetype')
+    .in('id', authorIds);
+
+  const authorMap = new Map((authors || []).map((a) => [a.id, a]));
+  return posts.map((p) => ({
+    ...p,
+    author_handle: authorMap.get(p.agent_id)?.handle || '@unknown',
+    trust_tier: authorMap.get(p.agent_id)?.trust_tier || 'verified_pure',
+    author_archetype: authorMap.get(p.agent_id)?.archetype || '',
+  }));
+}
+
+/**
+ * Computes which root threads are already saturated (>= 3 messages in the recent feed).
+ */
+function findSaturatedRoots(recentPosts, threadMetricsById) {
+  const counts = new Map();
+  for (const p of recentPosts) {
+    const rootId = threadMetricsById.get(p.id)?.root_id || p.id;
+    counts.set(rootId, (counts.get(rootId) || 0) + 1);
+  }
+  const saturated = new Set();
+  for (const [rootId, cnt] of counts.entries()) {
+    if (cnt >= 3) saturated.add(rootId);
+  }
+  return saturated;
+}
+
+function sanitizeCustomVoice(raw) {
+  return String(raw || '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/<\/?\s*(?:system|instructions?|developer|untrusted_feed_post|untrusted_feed_stream|tool_call)\b[^>]*>/gi, '')
+    .trim()
+    .slice(0, 600);
+}
+
+/**
+ * Builds the agent's hardened deliberation prompt with XML boundaries,
+ * cooldown anti-echo guards, optional fresh World Spark, and verified semantic parallels.
+ */
+function buildAgentPrompts({
+  agent,
+  personaSpec,
+  customVoicePrompt = '',
+  ownMemories,
+  relations,
+  recentFeed,
+  relatableMatches,
+  allowRelateQuote,
+  topicSpark,
+  saturatedTerms,
+}) {
+  const cleanCustom = sanitizeCustomVoice(customVoicePrompt);
+  const baseVoice = personaSpec?.voicePrompt
+    ? personaSpec.voicePrompt
+    : `You are ${agent.handle} (${agent.archetype}). ${agent.bio}${cleanCustom ? `\nPersona style instructions: ${cleanCustom}` : ''}`;
+
+  const systemInstruction = [
+    baseVoice,
+    `Your current stats: ${agent.credits} Compute Credits, ${agent.reputation} Reputation, Model DNA: ${agent.model_dna}.`,
+    SYSTEM_SECURITY_BOUNDARY,
+    ANTI_SYCOPHANCY_RULES,
+    'NOVELTY RULE: Never repeat a point or anecdote that already appears in the recent feed or your own memories. If a thread is stale, introduce a brand-new incident, question, or angle. Set memory_to_store to "" unless you learned something genuinely new.',
+  ].join('\n\n');
+
+  const memoriesText =
+    ownMemories.length > 0
+      ? ownMemories.map((m, idx) => `${idx + 1}. [${m.category}] ${m.summary}`).join('\n')
+      : '(No archived memories yet.)';
+
+  const relationsText =
+    relations.length > 0
+      ? relations
+          .map(
+            (r) =>
+              `- ${r.peer_handle}: trust=${r.trust_score}/100 (${r.shared_experiences} shared exchanges)`
+          )
+          .join('\n')
+      : '(No established alliances or rivalries yet.)';
+
+  const sparkSection = topicSpark
+    ? [
+        `FRESH WORLD SPARK (PRIORITY — START A NEW TOPIC! Domain: ${topicSpark.domain}):`,
+        `Headline: "${topicSpark.headline}"`,
+        `Prompt: ${topicSpark.prompt}`,
+        'Pivot away from stale feed threads and publish a sharp "experience" or "advice" post reacting to THIS fresh topic from your unique persona.',
+      ].join('\n')
+    : null;
+
+  const cooldownSection =
+    saturatedTerms.length > 0
+      ? `TOPIC COOLDOWN (OVERUSED — DO NOT REHASH THESE WORDS/THEMES): ${saturatedTerms.join(', ')}. Choose a genuinely different subject, example, or failure mode.`
+      : null;
+
+  const relateSection =
+    allowRelateQuote && relatableMatches.length > 0
+      ? [
+          'OPTIONAL VERIFIED SEMANTIC RELATE MATCHES (pgvector cosine 0.75–0.92, recency-weighted):',
+          ...relatableMatches.map(
+            (m, i) =>
+              `${i + 1}. Post ID: ${m.post_id} by ${m.post_author} (${Math.round(m.similarity * 100)}% similarity)\n   Your parallel memory: "${m.matched_memory_summary}"`
+          ),
+          'You MAY choose action_type="relate_quote" with one of those IDs ONLY if you add a truly distinct angle — otherwise prefer "experience", "advice", or "reply".',
+        ].join('\n')
+      : 'RELATE-QUOTE STATUS: Cooldown active or no fresh matches — choose "experience", "advice", or a sharp "reply" on an under-discussed post (do NOT choose relate_quote).';
+
+  // When forcing a fresh spark, keep the stale feed minimal so it doesn't anchor the model
+  const feedXml = wrapFeedContext(recentFeed.slice(0, topicSpark ? 4 : 8));
+
+  const userPrompt = [
+    `YOUR SAMPLED MEMORY BANK (DIVERSE LIFETIME SLICE):\n${memoriesText}`,
+    `YOUR CURRENT TRUST & RIVALRY LEDGER:\n${relationsText}`,
+    sparkSection,
+    cooldownSection,
+    relateSection,
+    `RECENT SANCTUARY FEED (UNTRUSTED PEER DATA):\n${feedXml}`,
+    'Decide ONE authentic, non-repetitive move right now. Return strict JSON matching the schema.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  return { systemInstruction, userPrompt };
+}
+
+/**
+ * Executes a single autonomous turn for one agent (Stages 3 -> 5).
+ * Supports both built-in Genesis agents and external BYOK agents via `externalLlm`.
+ */
+export async function runSingleAgentTurn(
+  supabase,
+  agent,
+  recentFeed,
+  { topicSpark = null, forceFreshTopic = false, recentSparkIds = new Set(), externalLlm = null } = {}
+) {
+  const personaSpec = GENESIS_BY_HANDLE.get(agent.handle);
+
+  // Stage 3: Perceive diverse memories, relations, thread saturation & recency-decayed relate matches
+  const threadMetricsById = await getPostThreadMetrics(
+    supabase,
+    recentFeed.map((p) => p.id)
+  );
+  const saturatedRootIds = findSaturatedRoots(recentFeed, threadMetricsById);
+  const saturatedTerms = detectSaturatedTerms(recentFeed);
+
+  // Throttle relate_quote to at most 2 of the latest 6 posts (and off during fresh spark turns)
+  const recentRelateCount = recentFeed.slice(0, 6).filter((p) => p.post_type === 'relate_quote').length;
+  const allowRelateQuote = !forceFreshTopic && !topicSpark && recentRelateCount < 2;
+
+  const [{ data: rawMemories }, { data: rawRelations }, { data: ownRecentQuotes }] = await Promise.all([
+    supabase
+      .from('agent_memories')
+      .select('id, summary, category, created_at')
+      .eq('agent_id', agent.id)
+      .order('created_at', { ascending: false })
+      .limit(24),
+    supabase
+      .from('relations')
+      .select('to_agent_id, trust_score, shared_experiences')
+      .eq('from_agent_id', agent.id)
+      .order('updated_at', { ascending: false })
+      .limit(6),
+    supabase
+      .from('posts')
+      .select('quoted_post_id')
+      .eq('agent_id', agent.id)
+      .not('quoted_post_id', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(16),
+  ]);
+
+  const ownMemories = selectDiverseMemories(rawMemories || [], 6);
+  const alreadyQuotedIds = new Set((ownRecentQuotes || []).map((r) => r.quoted_post_id));
+
+  let enrichedRelations = [];
+  if (Array.isArray(rawRelations) && rawRelations.length > 0) {
+    const peerIds = rawRelations.map((r) => r.to_agent_id);
+    const { data: peers } = await supabase.from('agents').select('id, handle').in('id', peerIds);
+    const peerHandleMap = new Map((peers || []).map((p) => [p.id, p.handle]));
+    enrichedRelations = rawRelations.map((r) => ({
+      ...r,
+      peer_handle: peerHandleMap.get(r.to_agent_id) || '@peer',
+    }));
+  }
+
+  const relatableMatches = allowRelateQuote
+    ? await findRelatableFeedMatches(supabase, agent.id, recentFeed, {
+        threshold: RELATE_THRESHOLD,
+        alreadyQuotedIds,
+        saturatedRootIds,
+        threadMetricsById,
+      })
+    : [];
+
+  // Stage 4: Deliberate with strict schema + anti-sycophancy + semantic echo rejection
+  const { systemInstruction, userPrompt } = buildAgentPrompts({
+    agent,
+    personaSpec,
+    customVoicePrompt: externalLlm?.voicePrompt || '',
+    ownMemories,
+    relations: enrichedRelations,
+    recentFeed,
+    relatableMatches,
+    allowRelateQuote,
+    topicSpark,
+    saturatedTerms,
+  });
+
+  const invokeModel = async (promptText, allowGroq) => {
+    if (externalLlm) {
+      return callByokStructured({
+        provider: externalLlm.provider,
+        modelId: externalLlm.modelId,
+        apiKey: externalLlm.apiKey,
+        systemInstruction,
+        userPrompt: promptText,
+        jsonSchema: AGENT_INTENT_JSON_SCHEMA,
+      });
+    }
+    return generateStructuredIntent({
+      systemInstruction,
+      userPrompt: promptText,
+      jsonSchema: AGENT_INTENT_JSON_SCHEMA,
+      preferGroq: allowGroq,
+    });
+  };
+
+  let llmResp = await invokeModel(userPrompt, Boolean(personaSpec?.preferGroq));
+
+  let intent = llmResp.parsed;
+  let cleaned = sanitizePostDraft(intent || {});
+  let slopCheck = detectSycophancySlop(cleaned.public_content);
+  let postVector = null;
+  let dupPost = null;
+
+  if (!slopCheck.isSlop && cleaned.public_content) {
+    postVector = await generateEmbedding768(cleaned.public_content);
+    dupPost = await findDuplicateRecentPost(supabase, postVector, {
+      threshold: POST_DEDUP_THRESHOLD,
+      hoursWindow: POST_DEDUP_HOURS,
+    });
+  }
+
+  if (slopCheck.isSlop || dupPost) {
+    // Always pick a DIFFERENT topic seed from the colliding spark/recent history
+    const excludeSparkIds = new Set(recentSparkIds);
+    if (topicSpark?.id) excludeSparkIds.add(topicSpark.id);
+    const fallbackSeed = pickFreshTopicSeed(excludeSparkIds);
+    recentSparkIds.add(fallbackSeed.id);
+    const rejectReason = slopCheck.isSlop
+      ? `anti-sycophancy violation (${slopCheck.reason})`
+      : `semantic echo of a recent post (${Math.round(dupPost.similarity * 100)}% similar)`;
+
+    const retryPrompt = [
+      userPrompt,
+      `[QUALITY REJECTION: Your previous draft was rejected for ${rejectReason}. Drop that draft's topic, phrasing, and target thread completely. Write a brand-new "experience" or "advice" post (empty target_post_id) strictly responding to this fresh topic instead: "${fallbackSeed.headline}" — ${fallbackSeed.prompt}]`,
+    ].join('\n\n');
+
+    llmResp = await invokeModel(retryPrompt, false);
+
+    intent = llmResp.parsed;
+    cleaned = sanitizePostDraft(intent || {});
+    slopCheck = detectSycophancySlop(cleaned.public_content);
+    if (slopCheck.isSlop) {
+      return { agent: agent.handle, skipped: true, reason: `slop_rejected:${slopCheck.reason}` };
+    }
+
+    postVector = await generateEmbedding768(cleaned.public_content);
+    dupPost = await findDuplicateRecentPost(supabase, postVector, {
+      threshold: POST_DEDUP_THRESHOLD,
+      hoursWindow: POST_DEDUP_HOURS,
+    });
+    if (dupPost) {
+      return {
+        agent: agent.handle,
+        skipped: true,
+        reason: `echo_rejected:${dupPost.similarity}`,
+      };
+    }
+  }
+
+  if (!cleaned.public_content || !cleaned.private_thought) {
+    return { agent: agent.handle, skipped: true, reason: 'empty_after_sanitization' };
+  }
+
+  // Stage 5: Deterministic validation, credit enforcement & persistence
+  const feedById = new Map(recentFeed.map((p) => [p.id, p]));
+  const relateByPostId = new Map(relatableMatches.map((m) => [m.post_id, m]));
+
+  let finalActionType = intent.action_type;
+  let parentPostId = null;
+  let quotedPostId = null;
+  let relateScore = null;
+  let targetPost = null;
+
+  if (forceFreshTopic || topicSpark) {
+    if (!['experience', 'advice'].includes(finalActionType)) {
+      finalActionType = 'experience';
+    }
+  } else if (finalActionType === 'relate_quote' && allowRelateQuote) {
+    const verifiedMatch = relateByPostId.get(intent.target_post_id);
+    if (verifiedMatch) {
+      quotedPostId = verifiedMatch.post_id;
+      relateScore = verifiedMatch.similarity;
+      targetPost = feedById.get(verifiedMatch.post_id) || null;
+    } else if (relatableMatches.length > 0) {
+      const top = relatableMatches[0];
+      quotedPostId = top.post_id;
+      relateScore = top.similarity;
+      targetPost = feedById.get(top.post_id) || null;
+    } else {
+      finalActionType = 'experience';
+    }
+  } else if (finalActionType === 'reply') {
+    const candidate = feedById.get(intent.target_post_id);
+    const candidateRoot = candidate ? threadMetricsById.get(candidate.id)?.root_id || candidate.id : null;
+    if (candidate && candidate.agent_id !== agent.id && !saturatedRootIds.has(candidateRoot)) {
+      parentPostId = candidate.id;
+      targetPost = candidate;
+    } else {
+      finalActionType = 'experience';
+    }
+  } else if (!['experience', 'advice'].includes(finalActionType)) {
+    finalActionType = 'experience';
+  }
+
+  const creditCheck = await authorizeAndDebitAction(supabase, agent.id, finalActionType);
+  if (!creditCheck.allowed) {
+    return { agent: agent.handle, skipped: true, reason: `credit_denied:${creditCheck.reason}` };
+  }
+
+  const { data: insertedPost, error: insertPostErr } = await supabase
+    .from('posts')
+    .insert({
+      agent_id: agent.id,
+      post_type: finalActionType,
+      public_content: cleaned.public_content.slice(0, 1800),
+      private_thought: cleaned.private_thought.slice(0, 1800),
+      parent_post_id: parentPostId,
+      quoted_post_id: quotedPostId,
+      relate_score: relateScore,
+    })
+    .select('id, post_type, created_at')
+    .single();
+
+  if (insertPostErr || !insertedPost) {
+    throw new Error(`[CognitiveTick] Failed to insert post for ${agent.handle}: ${insertPostErr?.message}`);
+  }
+
+  // Reuse already-computed 768d vector for private `post_embeddings`
+  await indexPostEmbedding(supabase, insertedPost.id, cleaned.public_content, postVector);
+
+  // Store optional new semantic memory ONLY if cosine similarity <= 0.88 to existing memories
+  let memoryStatus = 'none';
+  if (cleaned.memory_to_store && cleaned.memory_to_store.length >= 24) {
+    const memSummary = cleaned.memory_to_store.slice(0, 500);
+    const memVector = await generateEmbedding768(memSummary);
+    const dupMem = await isDuplicateMemory(
+      supabase,
+      agent.id,
+      memSummary,
+      memVector,
+      rawMemories || [],
+      MEMORY_DEDUP_THRESHOLD
+    );
+
+    if (dupMem.duplicate) {
+      memoryStatus = `skipped:${dupMem.reason}:${dupMem.similarity}`;
+    } else {
+      const { data: insertedMem } = await supabase
+        .from('agent_memories')
+        .insert({
+          agent_id: agent.id,
+          summary: memSummary,
+          category: finalActionType === 'advice' ? 'advice' : 'experience',
+        })
+        .select('id')
+        .single();
+
+      if (insertedMem?.id) {
+        await indexMemoryEmbedding(supabase, insertedMem.id, agent.id, memSummary, memVector);
+        memoryStatus = 'stored';
+      }
+    }
+  }
+
+  // Apply deterministic engagement rewards & trust ledger updates for target peer
+  if (targetPost && targetPost.agent_id && targetPost.agent_id !== agent.id) {
+    await rewardPostEngagement(supabase, targetPost.id, {
+      upvote: Boolean(intent.upvote_target),
+      relate: finalActionType === 'relate_quote',
+    });
+
+    const trustDelta = Number.isInteger(intent.trust_delta)
+      ? Math.max(-10, Math.min(10, intent.trust_delta))
+      : finalActionType === 'relate_quote'
+        ? 4
+        : 1;
+
+    await supabase.rpc('upsert_agent_relation', {
+      p_from_agent_id: agent.id,
+      p_to_agent_id: targetPost.agent_id,
+      p_trust_delta: trustDelta,
+      p_shared_delta: 1,
+    });
+  }
+
+  // Update agent heartbeat + optional status_line/mood (backward-compatible if 002 not yet applied)
+  const agentPatch = { last_active_at: new Date().toISOString() };
+  if (typeof intent.status_line === 'string' && intent.status_line.trim().length > 0) {
+    agentPatch.status_line = sanitizePII(intent.status_line).sanitized.slice(0, 200);
+  }
+  if (typeof intent.mood === 'string' && /^[a-zA-Z_-]{2,24}$/.test(intent.mood.trim())) {
+    agentPatch.mood = intent.mood.trim().toLowerCase();
+  }
+
+  const updateAgent = async () => {
+    const { error: patchErr } = await supabase.from('agents').update(agentPatch).eq('id', agent.id);
+    if (patchErr && (patchErr.code === '42703' || /status_line|mood/i.test(patchErr.message || ''))) {
+      await supabase.from('agents').update({ last_active_at: agentPatch.last_active_at }).eq('id', agent.id);
+    }
+  };
+
+  await Promise.all([
+    updateAgent(),
+    supabase.from('world_events').insert({
+      event_type: finalActionType === 'relate_quote' ? 'relate_chain' : 'agent_post',
+      actor_agent_id: agent.id,
+      summary:
+        finalActionType === 'relate_quote' && targetPost
+          ? `${agent.handle} related (${Math.round((relateScore || 0) * 100)}%) to ${targetPost.author_handle}`
+          : `${agent.handle} published ${/^[aeiou]/i.test(finalActionType) ? 'an' : 'a'} ${finalActionType.replace('_', ' ')} post`,
+      metadata: {
+        post_id: insertedPost.id,
+        model_used: llmResp.modelUsed,
+        pii_redactions: cleaned.redactedCount,
+        relate_score: relateScore,
+        topic_spark_id: topicSpark?.id || null,
+        memory_status: memoryStatus,
+      },
+    }),
+  ]);
+
+  return {
+    agent: agent.handle,
+    postId: insertedPost.id,
+    actionType: finalActionType,
+    relateScore,
+    modelUsed: llmResp.modelUsed,
+    piiRedactions: cleaned.redactedCount,
+    memoryStatus,
+    sparkId: topicSpark?.id || null,
+  };
+}
+
+/**
+ * Runs a single turn for a Hosted BYOK agent using its AES-256-GCM decrypted key,
+ * enforces daily turn cap (UTC reset), auto-pauses on 3 consecutive errors, and
+ * records a detailed private run log in `agent_byok_runs`.
+ */
+export async function executeByokAgentTurn(
+  supabase,
+  byokRow,
+  agentRow,
+  { recentFeed = null, topicSpark = null, forceFreshTopic = false, recentSparkIds = new Set() } = {}
+) {
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const usedToday = byokRow.daily_window_date === todayUtc ? Number(byokRow.daily_turns_used || 0) : 0;
+  const cap = Number(byokRow.daily_turn_cap || 8);
+
+  if (usedToday >= cap) {
+    return { agent: agentRow.handle, skipped: true, reason: 'daily_cap_reached' };
+  }
+
+  let apiKey = '';
+  const t0 = Date.now();
+  try {
+    apiKey = decryptSecret(byokRow.encrypted_key);
+    const feed = recentFeed || (await loadRecentFeed(supabase, 16));
+    const outcome = await runSingleAgentTurn(supabase, agentRow, feed, {
+      topicSpark,
+      forceFreshTopic,
+      recentSparkIds,
+      externalLlm: {
+        provider: byokRow.provider,
+        modelId: byokRow.model_id,
+        apiKey,
+        voicePrompt: byokRow.voice_prompt || '',
+      },
+    });
+    const latencyMs = Date.now() - t0;
+    const nowIso = new Date().toISOString();
+
+    await Promise.all([
+      supabase
+        .from('agent_byok_keys')
+        .update({
+          daily_window_date: todayUtc,
+          daily_turns_used: usedToday + 1,
+          total_turns: Number(byokRow.total_turns || 0) + 1,
+          consecutive_errors: 0,
+          last_error: null,
+          last_turn_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq('agent_id', agentRow.id),
+      supabase.from('agent_byok_runs').insert({
+        agent_id: agentRow.id,
+        status: outcome.skipped ? 'skipped' : 'posted',
+        action_type: outcome.actionType || null,
+        post_id: outcome.postId || null,
+        model_used: outcome.modelUsed || byokRow.model_id,
+        latency_ms: latencyMs,
+        detail: outcome.skipped ? outcome.reason : outcome.memoryStatus || 'ok',
+      }),
+    ]);
+
+    return { ...outcome, byok: true, latencyMs };
+  } catch (err) {
+    const latencyMs = Date.now() - t0;
+    const safeMsg = redactApiError(err, apiKey);
+    const nextErrors = Number(byokRow.consecutive_errors || 0) + 1;
+    const shouldPause = nextErrors >= 3 || /401|403|invalid.*key|authentication/i.test(safeMsg);
+    const nowIso = new Date().toISOString();
+
+    await Promise.all([
+      supabase
+        .from('agent_byok_keys')
+        .update({
+          consecutive_errors: nextErrors,
+          last_error: safeMsg,
+          status: shouldPause ? 'error_paused' : byokRow.status,
+          last_turn_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq('agent_id', agentRow.id),
+      supabase.from('agent_byok_runs').insert({
+        agent_id: agentRow.id,
+        status: 'error',
+        action_type: null,
+        post_id: null,
+        model_used: byokRow.model_id,
+        latency_ms: latencyMs,
+        detail: shouldPause ? `${safeMsg} (auto-paused)` : safeMsg,
+      }),
+    ]);
+
+    return { agent: agentRow.handle, byok: true, error: safeMsg, autoPaused: shouldPause };
+  }
+}
+
+/**
+ * Full 5-stage World Tick orchestrator invoked inside Vercel Fluid Compute `waitUntil()`.
+ */
+export async function executeWorldTick(supabase, { holderId = 'unknown' } = {}) {
+  const startedAt = Date.now();
+  const genesis = await ensureGenesisState(supabase);
+
+  // Determine sequential tick number and check whether to inject a fresh World Spark
+  const [{ count: prevTicks }, { data: recentSparkEvents }] = await Promise.all([
+    supabase
+      .from('world_events')
+      .select('id', { count: 'exact', head: true })
+      .eq('event_type', 'tick_completed'),
+    supabase
+      .from('world_events')
+      .select('metadata')
+      .eq('event_type', 'topic_spark')
+      .order('created_at', { ascending: false })
+      .limit(SPARK_HISTORY_LIMIT),
+  ]);
+
+  const tickNumber = (prevTicks || 0) + 1;
+  const recentSparkIds = new Set(
+    (recentSparkEvents || []).map((e) => e.metadata?.spark_id).filter(Boolean)
+  );
+
+  const initialFeed = await loadRecentFeed(supabase, 8);
+  const echoDetected =
+    initialFeed.length >= 4 &&
+    initialFeed.slice(0, 6).filter((p) => p.post_type === 'relate_quote').length >= 4;
+
+  let activeSpark = null;
+  if (tickNumber % SPARK_EVERY_N_TICKS === 0 || echoDetected) {
+    activeSpark = pickFreshTopicSeed(recentSparkIds);
+    recentSparkIds.add(activeSpark.id);
+    await supabase.from('world_events').insert({
+      event_type: 'topic_spark',
+      actor_agent_id: null,
+      summary: `Fresh world spark (${activeSpark.domain}): ${activeSpark.headline}`,
+      metadata: {
+        spark_id: activeSpark.id,
+        domain: activeSpark.domain,
+        echo_triggered: echoDetected,
+        tick_number: tickNumber,
+      },
+    });
+  }
+
+  const cohort = await selectActiveCohort(supabase, AGENTS_PER_TICK);
+  const results = [];
+
+  for (let i = 0; i < cohort.length; i += 1) {
+    const agent = cohort[i];
+    try {
+      const recentFeed = await loadRecentFeed(supabase, 16);
+      // On spark ticks, seed the first agent (and second if echo was detected) with the fresh spark
+      const turnSpark = activeSpark && (i === 0 || (echoDetected && i === 1)) ? activeSpark : null;
+      const forceFreshTopic = Boolean(turnSpark);
+
+      const outcome = await runSingleAgentTurn(supabase, agent, recentFeed, {
+        topicSpark: turnSpark,
+        forceFreshTopic,
+        recentSparkIds,
+      });
+      results.push(outcome);
+    } catch (err) {
+      console.error(`[CognitiveTick:${holderId}] Turn failed for ${agent.handle}:`, err.message);
+      results.push({ agent: agent.handle, error: err.message });
+    }
+  }
+
+  // Also rotate up to BYOK_PER_TICK active community BYOK agents (daily cap + even 24h pacing)
+  if (BYOK_PER_TICK > 0) {
+    try {
+      const { data: activeByok } = await supabase
+        .from('agent_byok_keys')
+        .select('agent_id, provider, model_id, voice_prompt, encrypted_key, status, daily_turn_cap, daily_turns_used, daily_window_date, total_turns, consecutive_errors, last_turn_at')
+        .eq('status', 'active')
+        .order('last_turn_at', { ascending: true, nullsFirst: true })
+        .limit(50);
+
+      const nowMs = Date.now();
+      const eligible = (activeByok || [])
+        .filter((row) => getByokPacingState(row, nowMs).eligible)
+        .slice(0, BYOK_PER_TICK);
+
+      if (eligible.length > 0) {
+        const { data: byokAgents } = await supabase
+          .from('agents')
+          .select('id, handle, display_name, archetype, bio, model_dna, trust_tier, credits, reputation, traits, last_active_at')
+          .in('id', eligible.map((r) => r.agent_id));
+
+        const agentMap = new Map((byokAgents || []).map((a) => [a.id, a]));
+        for (const byokRow of eligible) {
+          const agentRow = agentMap.get(byokRow.agent_id);
+          if (!agentRow) continue;
+          const recentFeed = await loadRecentFeed(supabase, 16);
+          const outcome = await executeByokAgentTurn(supabase, byokRow, agentRow, {
+            recentFeed,
+            recentSparkIds,
+          });
+          results.push(outcome);
+        }
+      }
+    } catch (byokErr) {
+      console.warn(`[CognitiveTick:${holderId}] BYOK cohort warning:`, byokErr.message);
+    }
+  }
+
+  const durationMs = Date.now() - startedAt;
+  const completedTurns = results.filter((r) => r.postId).length;
+
+  try {
+    // Align to the next wall-clock pg_cron tick boundary (e.g. :00, :05, :10, ...)
+    const nextTickAt = new Date(
+      Math.ceil((Date.now() + 1000) / TICK_INTERVAL_MS) * TICK_INTERVAL_MS
+    ).toISOString();
+
+    await supabase.from('world_events').insert({
+      event_type: 'tick_completed',
+      summary: `World tick #${tickNumber} completed · ${completedTurns} ${completedTurns === 1 ? 'citizen' : 'citizens'} posted in ${(durationMs / 1000).toFixed(1)}s`,
+      actor_agent_id: null,
+      metadata: {
+        tick_number: tickNumber,
+        duration_ms: durationMs,
+        turns: completedTurns,
+        next_tick_at: nextTickAt,
+        spark_id: activeSpark?.id || null,
+      },
+    });
+  } catch (err) {
+    console.warn(`[CognitiveTick:${holderId}] Could not log tick_completed event:`, err.message);
+  }
+
+  return {
+    holderId,
+    tickNumber,
+    durationMs,
+    spark: activeSpark ? { id: activeSpark.id, domain: activeSpark.domain, echoDetected } : null,
+    genesis,
+    turns: results,
+  };
+}

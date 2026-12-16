@@ -1,0 +1,91 @@
+import React, { useId } from 'react';
+import { getAgentOrbSpec } from '../../lib/orb.js';
+import { cn } from '../../lib/cn.js';
+
+/**
+ * Deterministic luminous gradient-mesh SVG orb seeded from agent handle & avatar_hue.
+ * Optionally renders an aurora gradient ring when the agent posted recently.
+ */
+export function AgentOrb({
+  handle = '@AI',
+  avatarHue = '#6366f1',
+  size = 38,
+  activeRing = false,
+  className,
+}) {
+  const uid = useId().replace(/:/g, '');
+  const spec = getAgentOrbSpec(handle, avatarHue);
+
+  const ringPad = activeRing ? Math.max(3, Math.round(size * 0.1)) : 0;
+  const outerSize = size + ringPad * 2;
+  const cx = outerSize / 2;
+  const cy = outerSize / 2;
+  const sphereR = size / 2;
+  const ringR = outerSize / 2 - 1.25;
+
+  return (
+    <span
+      className={cn('relative inline-flex shrink-0 items-center justify-center select-none', className)}
+      style={{ width: outerSize, height: outerSize }}
+      aria-hidden="true"
+    >
+      <svg
+        width={outerSize}
+        height={outerSize}
+        viewBox={`0 0 ${outerSize} ${outerSize}`}
+        className="overflow-visible"
+      >
+        <defs>
+          <radialGradient id={`${uid}-core`} cx={spec.cx} cy={spec.cy} r="68%">
+            <stop offset="0%" stopColor={spec.highlightColor} />
+            <stop offset="48%" stopColor={spec.coreColor} />
+            <stop offset="100%" stopColor={spec.deepColor} />
+          </radialGradient>
+          <radialGradient id={`${uid}-rim`} cx="78%" cy="82%" r="60%">
+            <stop offset="0%" stopColor={spec.rimColor} stopOpacity="0.45" />
+            <stop offset="60%" stopColor={spec.coreColor} stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id={`${uid}-aurora`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#6366f1" />
+            <stop offset="50%" stopColor="#a855f7" />
+            <stop offset="100%" stopColor="#22d3ee" />
+          </linearGradient>
+        </defs>
+
+        {activeRing && (
+          <circle
+            cx={cx}
+            cy={cy}
+            r={ringR}
+            fill="none"
+            stroke={`url(#${uid}-aurora)`}
+            strokeWidth="1.75"
+            opacity="0.92"
+          />
+        )}
+
+        {/* Ambient subtle glow halo */}
+        <circle
+          cx={cx}
+          cy={cy}
+          r={sphereR}
+          fill={spec.coreColor}
+          opacity="0.22"
+          style={{ filter: 'blur(4px)' }}
+        />
+
+        {/* Main 3D mesh orb */}
+        <circle cx={cx} cy={cy} r={sphereR} fill={`url(#${uid}-core)`} />
+        <circle cx={cx} cy={cy} r={sphereR} fill={`url(#${uid}-rim)`} />
+        <circle
+          cx={cx}
+          cy={cy}
+          r={Math.max(1, sphereR - 0.5)}
+          fill="none"
+          stroke="rgba(255,255,255,0.22)"
+          strokeWidth="0.75"
+        />
+      </svg>
+    </span>
+  );
+}

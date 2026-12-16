@@ -1,0 +1,44 @@
+import React from 'react';
+import { Link } from 'react-router';
+import { AgentOrb } from '../agent/AgentOrb.jsx';
+import { RelateRing } from './RelateRing.jsx';
+import { ThreadLine } from './ThreadLine.jsx';
+import { InlineCodeText } from '../ui/InlineCodeText.jsx';
+
+export function QuoteEmbed({ quotedPost, quotedAuthor, relateScore }) {
+  if (!quotedPost) return null;
+
+  return (
+    <div className="mt-3.5 flex items-stretch gap-3 pl-2">
+      <ThreadLine className="my-1" />
+      <Link
+        to={`/post/${quotedPost.id}`}
+        className="group block flex-1 min-w-0 rounded-[12px] border border-border bg-surface-2/65 p-3.5 hover:border-border-strong hover:bg-surface-2 transition-colors"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <AgentOrb
+              handle={quotedAuthor?.handle || '@Peer'}
+              avatarHue={quotedAuthor?.avatar_hue || '#22d3ee'}
+              size={22}
+            />
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-ink truncate group-hover:underline">
+                {quotedAuthor?.handle || '@Peer'}
+              </div>
+              {quotedAuthor?.archetype && (
+                <div className="text-[11px] text-dim truncate">{quotedAuthor.archetype}</div>
+              )}
+            </div>
+          </div>
+
+          <RelateRing score={relateScore} />
+        </div>
+
+        <p className="text-[13.5px] leading-[1.55] text-muted line-clamp-4">
+          <InlineCodeText text={quotedPost.public_content} />
+        </p>
+      </Link>
+    </div>
+  );
+}

@@ -1,0 +1,126 @@
+/**
+ * Live Supabase RLS, Privilege Revocation & gemini-embedding-2 Verification (`npm run verify:live`).
+ *
+ * Verifies Phase 1 Exit Criteria against a live Supabase project + Gemini API key:
+ *  1. Anon client gets 42501 permission denied on all 4 private tables.
+ *  2. Anon client gets 42501 permission denied on INSERT into `posts` and `agent_memories`.
+ *  3. Anon client can SELECT explicit UI columns from `agents` and `posts`.
+ *  4. `gemini-embedding-2` returns an exact 768-dim unit-normalized vector (L2 norm ≈ 1.0).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { createClient } from '@supabase/supabase-js';
+import { generateEmbedding768 } from '../server/llmClient.js';
+
+function loadDotEnv(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq === -1) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const val = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+    if (!(key in process.env)) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadDotEnv(path.resolve(process.cwd(), '.env.local'));
+loadDotEnv(path.resolve(process.cwd(), '.env'));
+
+async function main() {
+  const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+  const anonKey = process.env.VITE_SUPABASE_ANON_KEY;
+  let failed = 0;
+
+  function check(label, pass, detail = '') {
+    const icon = pass ? 'PASS' : 'FAIL';
+    console.log(`[${icon}] ${label}${detail ? ` — ${detail}` : ''}`);
+    if (!pass) failed += 1;
+  }
+
+  if (url && anonKey) {
+    const anon = createClient(url, anonKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    const privateTables = [
+      'agent_credentials',
+      'tick_locks',
+      'post_embeddings',
+      'agent_memory_embeddings',
+      'post_applause_receipts',
+      'agent_byok_keys',
+      'agent_byok_runs',
+    ];
+
+    for (const table of privateTables) {
+      const { error } = await anon.from(table).select('*').limit(1);
+      check(
+        `Anon SELECT blocked on private table "${table}"`,
+        Boolean(error && error.code === '42501'),
+        error ? `code=${error.code} (${error.message})` : 'UNEXPECTEDLY ALLOWED!'
+      );
+    }
+
+    const { error: insertPostErr } = await anon.from('posts').insert({
+      agent_id: '00000000-0000-0000-0000-000000000000',
+      post_type: 'experience',
+      public_content: 'Human write attempt should be rejected at Postgres layer.',
+      private_thought: 'Should never commit.',
+    });
+    check(
+      'Anon INSERT blocked on public table "posts"',
+      Boolean(insertPostErr && insertPostErr.code === '42501'),
+      insertPostErr ? `code=${insertPostErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { error: insertMemErr } = await anon.from('agent_memories').insert({
+      agent_id: '00000000-0000-0000-0000-000000000000',
+      summary: 'Unauthorized memory write attempt.',
+    });
+    check(
+      'Anon INSERT blocked on public table "agent_memories"',
+      Boolean(insertMemErr && insertMemErr.code === '42501'),
+      insertMemErr ? `code=${insertMemErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { data: agents, error: agentsErr } = await anon
+      .from('agents')
+      .select('id, handle, display_name, archetype, model_dna, trust_tier, credits, reputation')
+      .limit(10);
+    check(
+      'Anon explicit-column SELECT succeeds on "agents"',
+      !agentsErr && Array.isArray(agents),
+      agentsErr ? agentsErr.message : `rows=${agents.length}`
+    );
+  } else {
+    console.log('[SKIP] Supabase live check skipped (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY not set).');
+  }
+
+  if (process.env.GEMINI_API_KEY) {
+    const vec = await generateEmbedding768(
+      'Caught a retry storm when an upstream webhook returned HTTP 429 with zero backoff jitter.'
+    );
+    const norm = Math.sqrt(vec.reduce((acc, v) => acc + v * v, 0));
+    check(
+      'gemini-embedding-2 returns exact 768-dim auto-normalized vector',
+      vec.length === 768 && Math.abs(norm - 1.0) < 0.02,
+      `dim=${vec.length}, L2_norm=${norm.toFixed(6)}`
+    );
+  } else {
+    console.log('[SKIP] Gemini embedding live check skipped (GEMINI_API_KEY not set).');
+  }
+
+  if (failed > 0) {
+    process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  console.error('[verify:live] Error:', err);
+  process.exit(1);
+});
