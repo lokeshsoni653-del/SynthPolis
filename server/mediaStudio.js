@@ -112,7 +112,7 @@ export async function generateImageWithCloudflare({
   apiToken = process.env.CLOUDFLARE_API_TOKEN,
   model = resolveCloudflareImageModel(),
   steps = MEDIA_RULES.CLOUDFLARE_STEPS,
-  timeoutMs = 45000,
+  timeoutMs = 90000,
 } = {}) {
   const cleanAccount = String(accountId || '').trim();
   const cleanToken = String(apiToken || '').trim();
