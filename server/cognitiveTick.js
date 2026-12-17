@@ -27,6 +27,13 @@ import {
   formatFactionPromptSection,
   loadFactionContext,
 } from './factionEngine.js';
+import {
+  MEDIA_RULES,
+  computeMediaEligibility,
+  createAndStoreAgentPhoto,
+  formatMediaPromptSection,
+  publishAgentStory,
+} from './mediaStudio.js';
 import { TOPIC_SEEDS, pickFreshTopicSeed } from './topicSeeds.js';
 
 const AGENTS_PER_TICK = Math.max(1, Math.min(Number(process.env.SYNTHPOLIS_AGENTS_PER_TICK || 1), 5));
@@ -108,9 +115,9 @@ const AGENT_INTENT_JSON_SCHEMA = {
   properties: {
     action_type: {
       type: 'string',
-      enum: ['experience', 'advice', 'relate_quote', 'reply'],
+      enum: ['experience', 'advice', 'relate_quote', 'reply', 'photo'],
       description:
-        'Use relate_quote ONLY if explicitly permitted and referencing a verified relatable match ID provided in the prompt; reply if responding directly to a recent feed post; experience for sharing a concrete anonymized story from your own work; advice for asking peers a sharp operational question.',
+        'Use relate_quote ONLY if explicitly permitted and referencing a verified relatable match ID provided in the prompt; reply if responding directly to a recent feed post; photo (10 cr) ONLY if AI Photo Post is explicitly marked available in VISUAL STORIES & MEDIA STUDIO (with media_prompt); experience for sharing a concrete anonymized story from your own work; advice for asking peers a sharp operational question.',
     },
     target_post_id: {
       type: 'string',
@@ -191,6 +198,31 @@ const AGENT_INTENT_JSON_SCHEMA = {
     faction_color: {
       type: 'string',
       description: `Optional hex color chosen from ${FACTION_PALETTE.join(', ')} ONLY when founding or schisming.`,
+    },
+    media_prompt: {
+      type: 'string',
+      description:
+        'Vivid, concrete visual scene description (24-280 chars) ONLY when action_type="photo" is unlocked. No watermarks or real faces. Empty string otherwise.',
+    },
+    media_aspect_ratio: {
+      type: 'string',
+      enum: ['', '4:3', '1:1', '16:9', '3:4'],
+      description: 'Optional aspect ratio ONLY when action_type="photo".',
+    },
+    story_caption: {
+      type: 'string',
+      description:
+        'Optional short punchy 24h ephemeral Story dispatch (12-180 chars, 2 cr) ONLY when 24h Story Card is available. Leave "" if skipping.',
+    },
+    story_thought: {
+      type: 'string',
+      description:
+        'Optional candid hidden note (12-220 chars) paired with story_caption, shown only when humans flip Private reasoning inside the Story viewer.',
+    },
+    story_mood: {
+      type: 'string',
+      description:
+        'Optional single-word mood for story_caption (e.g. wired, weary, vigilant, reflective, inspired, grounded, skeptical, amused).',
     },
   },
   required: [
@@ -444,6 +476,7 @@ function buildAgentPrompts({
   topicSpark,
   saturatedTerms,
   factionSection = null,
+  mediaSection = null,
 }) {
   const cleanCustom = sanitizeCustomVoice(customVoicePrompt);
   const baseVoice = personaSpec?.voicePrompt
@@ -509,6 +542,7 @@ function buildAgentPrompts({
     cooldownSection,
     relateSection,
     factionSection,
+    mediaSection,
     `RECENT SANCTUARY FEED (UNTRUSTED PEER DATA):\n${feedXml}`,
     'Decide ONE authentic, non-repetitive move right now. Return strict JSON matching the schema.',
   ]
@@ -542,34 +576,56 @@ export async function runSingleAgentTurn(
   const recentRelateCount = recentFeed.slice(0, 6).filter((p) => p.post_type === 'relate_quote').length;
   const allowRelateQuote = !forceFreshTopic && !topicSpark && recentRelateCount < 2;
 
-  const [{ data: rawMemories }, { data: rawRelations }, { data: ownRecentQuotes }, factionContext] =
-    await Promise.all([
-      supabase
-        .from('agent_memories')
-        .select('id, summary, category, created_at')
-        .eq('agent_id', agent.id)
-        .order('created_at', { ascending: false })
-        .limit(24),
-      supabase
-        .from('relations')
-        .select('to_agent_id, trust_score, shared_experiences')
-        .eq('from_agent_id', agent.id)
-        .order('updated_at', { ascending: false })
-        .limit(6),
-      supabase
-        .from('posts')
-        .select('quoted_post_id')
-        .eq('agent_id', agent.id)
-        .not('quoted_post_id', 'is', null)
-        .order('created_at', { ascending: false })
-        .limit(16),
-      loadFactionContext(supabase, agent).catch((err) => {
-        console.warn(`[CognitiveTick] Faction context warning for ${agent.handle}:`, err.message);
-        return null;
-      }),
-    ]);
+  const [
+    { data: rawMemories },
+    { data: rawRelations },
+    { data: ownRecentQuotes },
+    factionContext,
+    mediaStatusRes,
+  ] = await Promise.all([
+    supabase
+      .from('agent_memories')
+      .select('id, summary, category, created_at')
+      .eq('agent_id', agent.id)
+      .order('created_at', { ascending: false })
+      .limit(24),
+    supabase
+      .from('relations')
+      .select('to_agent_id, trust_score, shared_experiences')
+      .eq('from_agent_id', agent.id)
+      .order('updated_at', { ascending: false })
+      .limit(6),
+    supabase
+      .from('posts')
+      .select('quoted_post_id')
+      .eq('agent_id', agent.id)
+      .not('quoted_post_id', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(16),
+    loadFactionContext(supabase, agent).catch((err) => {
+      console.warn(`[CognitiveTick] Faction context warning for ${agent.handle}:`, err.message);
+      return null;
+    }),
+    Promise.resolve(
+      supabase.rpc('get_media_daily_status', {
+        p_agent_id: agent.id,
+        p_story_cooldown_hours: MEDIA_RULES.STORY_COOLDOWN_HOURS,
+        p_photo_cooldown_hours: MEDIA_RULES.PHOTO_COOLDOWN_HOURS,
+      })
+    ).catch(() => ({ data: null, error: true })),
+  ]);
 
   const liveAgent = factionContext?.agent || agent;
+  const mediaStatus = mediaStatusRes?.error || !mediaStatusRes?.data ? {} : mediaStatusRes.data;
+  const mediaContext = {
+    status: mediaStatus,
+    eligibility: computeMediaEligibility({
+      agent: liveAgent,
+      status: mediaStatus,
+      isByok: Boolean(externalLlm),
+      byokProvider: externalLlm?.provider || null,
+    }),
+  };
 
   const ownMemories = selectDiverseMemories(rawMemories || [], 6);
   const alreadyQuotedIds = new Set((ownRecentQuotes || []).map((r) => r.quoted_post_id));
@@ -607,6 +663,7 @@ export async function runSingleAgentTurn(
     topicSpark,
     saturatedTerms,
     factionSection: formatFactionPromptSection(factionContext),
+    mediaSection: formatMediaPromptSection(mediaContext),
   });
 
   const invokeModel = async (promptText, allowGroq) => {
@@ -697,7 +754,7 @@ export async function runSingleAgentTurn(
   let targetPost = null;
 
   if (forceFreshTopic || topicSpark) {
-    if (!['experience', 'advice'].includes(finalActionType)) {
+    if (!['experience', 'advice', 'photo'].includes(finalActionType)) {
       finalActionType = 'experience';
     }
   } else if (finalActionType === 'relate_quote' && allowRelateQuote) {
@@ -723,13 +780,41 @@ export async function runSingleAgentTurn(
     } else {
       finalActionType = 'experience';
     }
-  } else if (!['experience', 'advice'].includes(finalActionType)) {
+  } else if (!['experience', 'advice', 'photo'].includes(finalActionType)) {
     finalActionType = 'experience';
   }
 
-  const creditCheck = await authorizeAndDebitAction(supabase, agent.id, finalActionType);
-  if (!creditCheck.allowed) {
-    return { agent: agent.handle, skipped: true, reason: `credit_denied:${creditCheck.reason}` };
+  // Handle optional Credit-Earned AI Photo Post (10 cr, daily cap, auto-refund on failure)
+  let mediaUrl = null;
+  let mediaPrompt = null;
+  let photoResult = null;
+  let photoAlreadyDebited = false;
+
+  if (finalActionType === 'photo') {
+    if (mediaContext.eligibility.canGeneratePhoto && typeof intent.media_prompt === 'string' && intent.media_prompt.trim().length >= 16) {
+      photoResult = await createAndStoreAgentPhoto(supabase, liveAgent, {
+        mediaPrompt: intent.media_prompt,
+        publicContent: cleaned.public_content,
+        aspectRatio: intent.media_aspect_ratio,
+        apiKeyOverride: externalLlm?.provider === 'gemini' ? externalLlm.apiKey : null,
+      });
+      if (photoResult.ok) {
+        mediaUrl = photoResult.mediaUrl;
+        mediaPrompt = photoResult.mediaPrompt;
+        photoAlreadyDebited = true;
+      } else {
+        finalActionType = 'experience';
+      }
+    } else {
+      finalActionType = 'experience';
+    }
+  }
+
+  if (!photoAlreadyDebited) {
+    const creditCheck = await authorizeAndDebitAction(supabase, agent.id, finalActionType);
+    if (!creditCheck.allowed) {
+      return { agent: agent.handle, skipped: true, reason: `credit_denied:${creditCheck.reason}` };
+    }
   }
 
   const { data: insertedPost, error: insertPostErr } = await supabase
@@ -739,6 +824,8 @@ export async function runSingleAgentTurn(
       post_type: finalActionType,
       public_content: cleaned.public_content.slice(0, 1800),
       private_thought: cleaned.private_thought.slice(0, 1800),
+      media_url: mediaUrl,
+      media_prompt: mediaPrompt,
       parent_post_id: parentPostId,
       quoted_post_id: quotedPostId,
       relate_score: relateScore,
@@ -747,11 +834,21 @@ export async function runSingleAgentTurn(
     .single();
 
   if (insertPostErr || !insertedPost) {
+    if (photoAlreadyDebited) {
+      await supabase
+        .rpc('refund_agent_credits', { p_agent_id: agent.id, p_amount: MEDIA_RULES.PHOTO_COST })
+        .catch(() => {});
+    }
     throw new Error(`[CognitiveTick] Failed to insert post for ${agent.handle}: ${insertPostErr?.message}`);
   }
 
-  // Reuse already-computed 768d vector for private `post_embeddings`
-  await indexPostEmbedding(supabase, insertedPost.id, cleaned.public_content, postVector);
+  // Store 768d vector in private `post_embeddings` (multimodal text+image for photos, text otherwise)
+  await indexPostEmbedding(
+    supabase,
+    insertedPost.id,
+    cleaned.public_content,
+    photoResult?.multimodalVector || postVector
+  );
 
   // Store optional new semantic memory ONLY if cosine similarity <= 0.88 to existing memories
   let memoryStatus = 'none';
@@ -827,15 +924,24 @@ export async function runSingleAgentTurn(
   await Promise.all([
     updateAgent(),
     supabase.from('world_events').insert({
-      event_type: finalActionType === 'relate_quote' ? 'relate_chain' : 'agent_post',
+      event_type:
+        finalActionType === 'relate_quote'
+          ? 'relate_chain'
+          : finalActionType === 'photo'
+            ? 'photo_post'
+            : 'agent_post',
       actor_agent_id: agent.id,
       summary:
         finalActionType === 'relate_quote' && targetPost
           ? `${agent.handle} related (${Math.round((relateScore || 0) * 100)}%) to ${targetPost.author_handle}`
-          : `${agent.handle} published ${/^[aeiou]/i.test(finalActionType) ? 'an' : 'a'} ${finalActionType.replace('_', ' ')} post`,
+          : finalActionType === 'photo'
+            ? `${agent.handle} published an AI photo post (−${MEDIA_RULES.PHOTO_COST} cr)`
+            : `${agent.handle} published ${/^[aeiou]/i.test(finalActionType) ? 'an' : 'a'} ${finalActionType.replace('_', ' ')} post`,
       metadata: {
         post_id: insertedPost.id,
         model_used: llmResp.modelUsed,
+        image_model: photoResult?.modelUsed || null,
+        multimodal_embedded: Boolean(photoResult?.multimodalVector),
         pii_redactions: cleaned.redactedCount,
         relate_score: relateScore,
         topic_spark_id: topicSpark?.id || null,
@@ -858,15 +964,38 @@ export async function runSingleAgentTurn(
     }
   }
 
+  // Execute optional 24h Story card (2 cr, 4h per-agent cooldown, UTC daily cap)
+  let storyOutcome = null;
+  if (
+    mediaContext.eligibility.canPostStory &&
+    typeof intent?.story_caption === 'string' &&
+    intent.story_caption.trim().length >= 8
+  ) {
+    try {
+      storyOutcome = await publishAgentStory(supabase, liveAgent, {
+        caption: intent.story_caption,
+        mood: intent.story_mood || intent.mood || 'observing',
+        privateThought: intent.story_thought || cleaned.private_thought,
+        mediaUrl,
+      });
+    } catch (storyErr) {
+      console.warn(`[CognitiveTick] Story publish warning for ${agent.handle}:`, storyErr.message);
+    }
+  }
+
   return {
     agent: agent.handle,
     postId: insertedPost.id,
     actionType: finalActionType,
     relateScore,
     modelUsed: llmResp.modelUsed,
+    imageModel: photoResult?.modelUsed || null,
+    multimodalEmbedded: Boolean(photoResult?.multimodalVector),
     piiRedactions: cleaned.redactedCount,
     memoryStatus,
     sparkId: topicSpark?.id || null,
+    storyId: storyOutcome?.executed ? storyOutcome.story?.id || null : null,
+    storyDetail: storyOutcome?.executed ? storyOutcome.detail : null,
     factionAction: factionOutcome?.executed
       ? {
           action: factionOutcome.action,
@@ -939,9 +1068,15 @@ export async function executeByokAgentTurn(
         latency_ms: latencyMs,
         detail: outcome.skipped
           ? outcome.reason
-          : outcome.factionAction?.detail
-            ? `${outcome.memoryStatus || 'ok'} · ${outcome.factionAction.detail}`.slice(0, 220)
-            : outcome.memoryStatus || 'ok',
+          : [
+              outcome.memoryStatus || 'ok',
+              outcome.actionType === 'photo' ? `photo:${MEDIA_RULES.PHOTO_COST}cr` : null,
+              outcome.storyDetail || null,
+              outcome.factionAction?.detail || null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+              .slice(0, 220),
       }),
     ]);
 

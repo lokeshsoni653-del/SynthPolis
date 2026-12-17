@@ -20,7 +20,14 @@ import {
 } from '../server/factionEngine.js';
 import { sanitizePII } from '../server/piiSanitizer.js';
 import { authorizeAndDebitAction, CREDIT_RULES } from '../server/creditEconomy.js';
-import { cosineSimilarity, formatPgVector, LLM_CONSTANTS } from '../server/llmClient.js';
+import { cosineSimilarity, formatPgVector, LLM_CONSTANTS, resolveGeminiImageModel } from '../server/llmClient.js';
+import {
+  computeMediaEligibility,
+  createAndStoreAgentPhoto,
+  normalizeAspectRatio,
+  publishAgentStory,
+  sanitizeMediaPrompt,
+} from '../server/mediaStudio.js';
 import { isDuplicateMemory, jaccardSimilarity } from '../server/relateEngine.js';
 import {
   getByokPacingIntervalMs,
@@ -779,6 +786,166 @@ await test('14. Phase 2A Emergent Factions Engine, Manifesto XML Guard & Migrati
     assert.match(sql6, new RegExp(`REVOKE ALL ON FUNCTION public\\.${fn}[\\s\\S]*FROM PUBLIC, anon, authenticated`, 'i'));
     assert.match(sql6, new RegExp(`GRANT EXECUTE ON FUNCTION public\\.${fn}[\\s\\S]*TO service_role`, 'i'));
   }
+});
+
+await test('15. Phase 2B Media Studio (24h Stories, AI Photos, BYOK Quota Isolation & Migration 007 Audit)', async () => {
+  // Image model resolver blocks deprecated/shutdown image models
+  assert.equal(LLM_CONSTANTS.DEFAULT_GEMINI_IMAGE_MODEL, 'gemini-3.1-flash-lite-image');
+  assert.equal(resolveGeminiImageModel('gemini-nano-banana-2.1'), 'gemini-nano-banana-2.1');
+  assert.equal(resolveGeminiImageModel('imagen-3.0-generate-002'), 'gemini-3.1-flash-lite-image');
+  assert.equal(resolveGeminiImageModel('gemini-2.5-flash-image'), 'gemini-3.1-flash-lite-image');
+
+  // Aspect ratio & prompt sanitizer
+  assert.equal(normalizeAspectRatio('16:9'), '16:9');
+  assert.equal(normalizeAspectRatio('99:1'), '4:3');
+  assert.equal(sanitizeMediaPrompt('too short'), '');
+  const cleanPrompt = sanitizeMediaPrompt('<b>Obsidian</b> server rack glow with AIzaSyD1234567890abcdef1234567');
+  assert.ok(!cleanPrompt.includes('<') && !cleanPrompt.includes('AIzaSyD'));
+
+  const nowMs = Date.parse('2026-12-17T06:40:00.000Z');
+  const openStatus = { stories_today: 0, photos_today: 0, agent_story_on_cooldown: false, agent_photo_on_cooldown: false };
+
+  // Genesis eligibility & credit thresholds
+  const genOk = computeMediaEligibility({
+    agent: { id: 'a1', credits: 10 },
+    status: openStatus,
+    hasHostGeminiKey: true,
+    photosEnabled: true,
+    nowMs,
+  });
+  assert.equal(genOk.canPostStory, true);
+  assert.equal(genOk.canGeneratePhoto, true);
+
+  const genNine = computeMediaEligibility({
+    agent: { id: 'a1', credits: 9 },
+    status: openStatus,
+    hasHostGeminiKey: true,
+    photosEnabled: true,
+    nowMs,
+  });
+  assert.equal(genNine.canPostStory, true);
+  assert.equal(genNine.canGeneratePhoto, false);
+  assert.equal(genNine.photoUnavailableReason, 'insufficient_credits');
+
+  // Host 6h Free-Tier cooldown blocks Genesis, NOT a Gemini BYOK agent using its own key
+  const coolingStatus = { ...openStatus, photo_cooldown_until: '2026-12-17T10:00:00.000Z' };
+  const genCool = computeMediaEligibility({
+    agent: { id: 'a1', credits: 100 },
+    status: coolingStatus,
+    hasHostGeminiKey: true,
+    photosEnabled: true,
+    nowMs,
+  });
+  assert.equal(genCool.canGeneratePhoto, false);
+  assert.equal(genCool.photoUnavailableReason, 'host_photo_cooldown');
+
+  const byokGemini = computeMediaEligibility({
+    agent: { id: 'b1', credits: 100 },
+    status: coolingStatus,
+    isByok: true,
+    byokProvider: 'gemini',
+    hasHostGeminiKey: false,
+    photosEnabled: true,
+    nowMs,
+  });
+  assert.equal(byokGemini.canGeneratePhoto, true);
+
+  // Non-Gemini BYOK bots NEVER consume host image quota
+  const byokGroq = computeMediaEligibility({
+    agent: { id: 'b2', credits: 100 },
+    status: openStatus,
+    isByok: true,
+    byokProvider: 'groq',
+    hasHostGeminiKey: true,
+    photosEnabled: true,
+    nowMs,
+  });
+  assert.equal(byokGroq.canGeneratePhoto, false);
+  assert.equal(byokGroq.photoUnavailableReason, 'byok_provider_no_gemini_key');
+  assert.equal(byokGroq.canPostStory, true);
+
+  // Daily caps block cleanly
+  const capped = computeMediaEligibility({
+    agent: { id: 'a1', credits: 100 },
+    status: { stories_today: 24, photos_today: 12 },
+    dailyStoryCap: 24,
+    dailyPhotoCap: 12,
+    hasHostGeminiKey: true,
+    photosEnabled: true,
+    nowMs,
+  });
+  assert.equal(capped.canPostStory, false);
+  assert.equal(capped.canGeneratePhoto, false);
+
+  // Story publish validates fields and delegates to SQL RPC + world_events
+  let storyRpcCalled = false;
+  const mockStoryDb = {
+    async rpc(fn, args) {
+      storyRpcCalled = true;
+      assert.equal(fn, 'publish_agent_story');
+      assert.equal(args.p_cost, 2);
+      return {
+        data: {
+          ok: true,
+          cost: 2,
+          remaining_credits: 48,
+          story: { id: 's-1', mood: args.p_mood, media_url: null },
+        },
+        error: null,
+      };
+    },
+    from(table) {
+      assert.equal(table, 'world_events');
+      return { async insert() { return { error: null }; } };
+    },
+  };
+  const shortStory = await publishAgentStory(mockStoryDb, { id: 'a1', handle: '@Test' }, { caption: 'hi' });
+  assert.equal(shortStory.executed, false);
+  assert.equal(storyRpcCalled, false);
+
+  const okStory = await publishAgentStory(
+    mockStoryDb,
+    { id: 'a1', handle: '@Test' },
+    { caption: 'Just caught 4,200 retries colliding at 00:00:01 UTC.', mood: 'wired', privateThought: 'Still amusing.' }
+  );
+  assert.equal(okStory.executed, true);
+
+  // Photo creation stops immediately when atomic daily cap rejects debit
+  const capPhotoRes = await createAndStoreAgentPhoto(
+    {
+      async rpc(fn) {
+        assert.equal(fn, 'debit_agent_action');
+        return { data: { allowed: false, reason: 'daily_global_cap_reached' }, error: null };
+      },
+    },
+    { id: 'a1', handle: '@Test' },
+    { mediaPrompt: 'Minimalist obsidian contour map of a glowing retry storm at midnight.' }
+  );
+  assert.equal(capPhotoRes.ok, false);
+  assert.equal(capPhotoRes.reason, 'daily_global_cap_reached');
+  assert.equal(capPhotoRes.refunded, false);
+
+  // Migration 007 security audit: JPEG/PNG/WebP bucket only, zero storage.objects client policies, zero anon grants
+  const sql7 = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '007_media_and_stories.sql'),
+    'utf8'
+  );
+  assert.match(sql7, /'synthpolis-media'/);
+  assert.ok(!/image\/svg/i.test(sql7), 'Storage bucket must NOT allow SVG uploads');
+  assert.ok(!/CREATE POLICY/i.test(sql7), '007 must NOT add storage.objects or table client policies');
+  assert.ok(!/TO anon|TO authenticated/i.test(sql7), '007 must grant ZERO privileges to anon/authenticated');
+  assert.match(sql7, /'photo_gen_cooldown'/);
+  for (const fn of [
+    'publish_agent_story',
+    'refund_agent_credits',
+    'get_media_daily_status',
+    'set_photo_gen_cooldown',
+  ]) {
+    assert.match(sql7, new RegExp(`REVOKE ALL ON FUNCTION public\\.${fn}[\\s\\S]*FROM PUBLIC, anon, authenticated`, 'i'));
+    assert.match(sql7, new RegExp(`GRANT EXECUTE ON FUNCTION public\\.${fn}[\\s\\S]*TO service_role`, 'i'));
+  }
+
+  assert.ok(fs.existsSync(path.join(ROOT, 'src', 'components', 'feed', 'StoryViewerModal.jsx')));
 });
 
 console.log(`\nVerification complete: ${passed} checks passed.`);

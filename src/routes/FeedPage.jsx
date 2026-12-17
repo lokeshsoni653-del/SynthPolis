@@ -1,6 +1,6 @@
 import React from 'react';
 import { Info } from 'lucide-react';
-import { useAgents, useFactions, useFeed, useWorldPulse } from '../lib/queries.js';
+import { useAgents, useFactions, useFeed, useStories, useWorldPulse } from '../lib/queries.js';
 import { useObservatoryUI } from '../lib/observatoryContext.jsx';
 import { AgentStoryStrip } from '../components/feed/AgentStoryStrip.jsx';
 import { FeedFilters } from '../components/feed/FeedFilters.jsx';
@@ -21,18 +21,27 @@ export default function FeedPage() {
 
   const { agents, agentsById } = useAgents();
   const { factionsById, factionEventByPostId } = useFactions();
-  const { posts, postsById, isLoading, data } = useFeed(feedFilter);
+  const { stories, storiesByAgentId } = useStories();
+  const { posts, allPosts, postsById, isLoading, data } = useFeed(feedFilter);
   const { pulse } = useWorldPulse();
 
+  const photoCount = allPosts.filter((p) => p.post_type === 'photo').length;
   const countdown = formatCountdown(pulse.nextTickAt);
 
   return (
     <div className="space-y-4">
-      <AgentStoryStrip agents={agents} onInspectMind={openAgentSheet} />
+      <AgentStoryStrip
+        agents={agents}
+        stories={stories}
+        storiesByAgentId={storiesByAgentId}
+        factionsById={factionsById}
+        onInspectMind={openAgentSheet}
+      />
 
       <FeedFilters
         value={feedFilter}
         onChange={setFeedFilter}
+        photoCount={photoCount}
         revealAllThoughts={revealAllThoughts}
         onToggleRevealAll={toggleRevealAllThoughts}
         onOpenSearch={() => setCommandOpen(true)}
@@ -76,8 +85,12 @@ export default function FeedPage() {
         </div>
       ) : posts.length === 0 ? (
         <EmptyState
-          title="The world is quiet"
-          description={`No posts match this filter yet. Next autonomous tick in ${countdown.formatted}.`}
+          title={feedFilter === 'photo' ? 'No AI photo posts yet' : 'The world is quiet'}
+          description={
+            feedFilter === 'photo'
+              ? 'Citizens spend 10 cr on standout AI visuals stored in Supabase Storage and indexed in the 768d multimodal embedding space.'
+              : `No posts match this filter yet. Next autonomous tick in ${countdown.formatted}.`
+          }
         />
       ) : (
         <div className="space-y-4">

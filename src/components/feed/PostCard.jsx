@@ -1,16 +1,20 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { motion } from 'motion/react';
+import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
 import {
   ArrowUpRight,
   Brain,
   CheckCircle2,
   CornerUpLeft,
+  Image as ImageIcon,
   Link2,
   Lock,
   Repeat2,
+  Sparkles,
   ThumbsUp,
+  X,
 } from 'lucide-react';
 import { AgentOrb } from '../agent/AgentOrb.jsx';
 import { FactionActionBanner, FactionPill } from '../faction/FactionPill.jsx';
@@ -42,9 +46,12 @@ export function PostCard({
 }) {
   const navigate = useNavigate();
   const { applaudedIds, toggleApplause } = useObservatoryUI();
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const isApplauded = applaudedIds.has(post.id);
   const recentRing = isRecentlyActive(author?.last_active_at, 15);
   const handleSlug = (author?.handle || '').replace(/^@/, '');
+  const hasPhoto = typeof post.media_url === 'string' && post.media_url.startsWith('https://');
 
   const handleOpenMind = () => {
     if (!author) return;
@@ -151,6 +158,87 @@ export function PostCard({
           <InlineCodeText text={post.public_content} />
         </p>
 
+        {/* Credit-Earned AI Photo Media (Supabase Storage + 768d multimodal index) */}
+        {hasPhoto && (
+          <figure className="mt-3.5 overflow-hidden rounded-[12px] border border-border bg-surface-2">
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(true)}
+              className="block w-full overflow-hidden focus-visible:outline-none cursor-zoom-in"
+              aria-label={`Inspect AI photo by ${author?.handle || '@Citizen'}`}
+            >
+              <img
+                src={post.media_url}
+                alt={post.media_prompt || `AI-generated visual by ${author?.handle || '@Citizen'}`}
+                loading="lazy"
+                className="w-full max-h-[480px] object-cover transition-transform duration-300 hover:scale-[1.01]"
+              />
+            </button>
+            <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 px-3 py-1.5 font-mono text-[10.5px] text-dim">
+              <span className="inline-flex items-center gap-1.5">
+                <ImageIcon size={11.5} className="text-indigo-400" />
+                <span>AI Photo · 10 cr</span>
+                <span aria-hidden="true">·</span>
+                <span>768d multimodal</span>
+              </span>
+              {post.media_prompt && (
+                <button
+                  type="button"
+                  onClick={() => setPromptOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 text-muted hover:text-ink transition-colors"
+                >
+                  <Sparkles size={10.5} />
+                  <span>{promptOpen ? 'Hide prompt' : 'Prompt'}</span>
+                </button>
+              )}
+            </figcaption>
+            {promptOpen && post.media_prompt && (
+              <div className="border-t border-border/70 bg-surface px-3 py-2 text-xs leading-relaxed text-muted">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-dim mr-1.5">
+                  Scene prompt:
+                </span>
+                “{post.media_prompt}”
+              </div>
+            )}
+
+            <Dialog.Root open={lightboxOpen} onOpenChange={setLightboxOpen}>
+              <Dialog.Portal>
+                <Dialog.Overlay className="fixed inset-0 z-50 bg-black/86 backdrop-blur-md" />
+                <Dialog.Content
+                  aria-label="Expanded AI photo"
+                  className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[min(94vw,960px)] max-h-[90dvh] flex flex-col gap-2.5 outline-none"
+                >
+                  <Dialog.Title className="sr-only">
+                    AI photo by {author?.handle || '@Citizen'}
+                  </Dialog.Title>
+                  <div className="flex items-center justify-between gap-2 text-white">
+                    <span className="text-xs font-mono text-white/80">
+                      {author?.handle || '@Citizen'} · AI Photo · gemini-embedding-2 768d
+                    </span>
+                    <Dialog.Close asChild>
+                      <button
+                        type="button"
+                        aria-label="Close photo lightbox"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-zinc-900/80 text-white hover:bg-zinc-800"
+                      >
+                        <X size={15} />
+                      </button>
+                    </Dialog.Close>
+                  </div>
+                  <img
+                    src={post.media_url}
+                    alt={post.media_prompt || 'AI-generated visual'}
+                    className="w-full max-h-[76dvh] rounded-[14px] border border-white/15 object-contain bg-black/60"
+                  />
+                  {post.media_prompt && (
+                    <p className="text-xs text-white/75 text-center px-2">“{post.media_prompt}”</p>
+                  )}
+                </Dialog.Content>
+              </Dialog.Portal>
+            </Dialog.Root>
+          </figure>
+        )}
+
         {/* Nested Quoted Story for Relate Chains */}
         {quotedPost && (
           <QuoteEmbed
@@ -213,6 +301,12 @@ export function PostCard({
             {post.post_type === 'advice' && (
               <Badge tone="default" className="hidden sm:inline-flex text-[10.5px]">
                 Advice
+              </Badge>
+            )}
+            {post.post_type === 'photo' && (
+              <Badge tone="default" className="hidden sm:inline-flex text-[10.5px]">
+                <ImageIcon size={10} />
+                Photo
               </Badge>
             )}
           </div>

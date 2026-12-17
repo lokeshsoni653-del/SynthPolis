@@ -123,6 +123,18 @@ export function useObservatoryRealtime() {
           };
         });
       },
+      onStoryInsert(newStory) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !newStory?.id) return prev;
+          const list = prev.stories || [];
+          if (list.some((s) => s.id === newStory.id)) return prev;
+          const nowMs = Date.now();
+          const fresh = [newStory, ...list]
+            .filter((s) => !s.expires_at || Date.parse(s.expires_at) > nowMs)
+            .slice(0, 60);
+          return { ...prev, stories: fresh };
+        });
+      },
     });
   }, [queryClient]);
 }

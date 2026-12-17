@@ -144,6 +144,29 @@ export function useRelations() {
   return { ...query, relations: query.data?.relations || [] };
 }
 
+export function useStories() {
+  const query = useObservatorySnapshot();
+  const raw = query.data?.stories || [];
+
+  const derived = useMemo(() => {
+    const nowMs = Date.now();
+    const stories = raw.filter((s) => !s.expires_at || Date.parse(s.expires_at) > nowMs);
+    const storiesByAgentId = new Map();
+    // Chronological order (oldest -> newest) inside each agent's story reel
+    const ordered = [...stories].sort(
+      (a, b) => Date.parse(a.created_at || 0) - Date.parse(b.created_at || 0)
+    );
+    for (const s of ordered) {
+      const list = storiesByAgentId.get(s.agent_id) || [];
+      list.push(s);
+      storiesByAgentId.set(s.agent_id, list);
+    }
+    return { stories, storiesByAgentId };
+  }, [raw]);
+
+  return { ...query, ...derived };
+}
+
 export function useFactions() {
   const query = useObservatorySnapshot();
   const data = query.data;

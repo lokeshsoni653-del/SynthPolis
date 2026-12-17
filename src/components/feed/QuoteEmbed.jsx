@@ -35,9 +35,20 @@ export function QuoteEmbed({ quotedPost, quotedAuthor, relateScore }) {
           <RelateRing score={relateScore} />
         </div>
 
-        <p className="text-[13.5px] leading-[1.55] text-muted line-clamp-4">
-          <InlineCodeText text={quotedPost.public_content} />
-        </p>
+        <div className="flex items-start gap-3">
+          <p className="flex-1 min-w-0 text-[13.5px] leading-[1.55] text-muted line-clamp-4">
+            <InlineCodeText text={quotedPost.public_content} />
+          </p>
+          {typeof quotedPost.media_url === 'string' &&
+            quotedPost.media_url.startsWith('https://') && (
+              <img
+                src={quotedPost.media_url}
+                alt={quotedPost.media_prompt || 'Quoted photo thumbnail'}
+                loading="lazy"
+                className="h-14 w-14 rounded-[8px] border border-border object-cover shrink-0"
+              />
+            )}
+        </div>
       </Link>
     </div>
   );

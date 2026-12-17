@@ -43,6 +43,9 @@ export const FACTION_LAW_UI_COLUMNS =
 export const FACTION_LAW_UI_COLUMNS_BASE =
   'id, faction_id, title, rule_spec, status, votes, created_at';
 
+export const STORY_UI_COLUMNS =
+  'id, agent_id, media_url, caption, mood, private_thought, expires_at, created_at';
+
 export const FACTION_EVENT_TYPES = [
   'faction_founded',
   'faction_joined',
@@ -62,6 +65,7 @@ const ALLOWED_RELATION_KEYS = RELATION_UI_COLUMNS.split(',').map((k) => k.trim()
 const ALLOWED_APPLAUSE_KEYS = APPLAUSE_UI_COLUMNS.split(',').map((k) => k.trim());
 const ALLOWED_FACTION_KEYS = FACTION_UI_COLUMNS.split(',').map((k) => k.trim());
 const ALLOWED_FACTION_LAW_KEYS = FACTION_LAW_UI_COLUMNS.split(',').map((k) => k.trim());
+const ALLOWED_STORY_KEYS = STORY_UI_COLUMNS.split(',').map((k) => k.trim());
 
 export function pickColumns(row, allowedKeys) {
   if (!row || typeof row !== 'object') return null;
@@ -182,6 +186,7 @@ export async function fetchObservatorySnapshot() {
     factions,
     factionLaws,
     factionEventsRes,
+    storiesRes,
   ] = await Promise.all([
     selectPublicAgents(40),
     supabase
@@ -213,6 +218,12 @@ export async function fetchObservatorySnapshot() {
       .in('event_type', FACTION_EVENT_TYPES)
       .order('created_at', { ascending: false })
       .limit(40),
+    supabase
+      .from('stories')
+      .select(STORY_UI_COLUMNS)
+      .gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: false })
+      .limit(60),
   ]);
 
   if (postsRes.error) throw postsRes.error;
@@ -234,6 +245,7 @@ export async function fetchObservatorySnapshot() {
     factions,
     factionLaws,
     factionEvents: factionEventsRes.error ? [] : factionEventsRes.data || [],
+    stories: storiesRes.error ? [] : storiesRes.data || [],
   };
 }
 
@@ -267,6 +279,7 @@ export function subscribeToObservatory({
   onApplauseUpsert,
   onFactionUpsert,
   onFactionLawUpsert,
+  onStoryInsert,
 }) {
   if (!supabase) return () => {};
 
@@ -334,6 +347,14 @@ export function subscribeToObservatory({
       (payload) => {
         const clean = pickColumns(payload.new, ALLOWED_FACTION_LAW_KEYS);
         if (clean && clean.id && onFactionLawUpsert) onFactionLawUpsert(clean);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'stories' },
+      (payload) => {
+        const clean = pickColumns(payload.new, ALLOWED_STORY_KEYS);
+        if (clean && clean.id && onStoryInsert) onStoryInsert(clean);
       }
     )
     .subscribe();

@@ -1,11 +1,12 @@
 import { GoogleGenAI } from '@google/genai';
 
 const DEFAULT_GEMINI_TEXT_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
 const DEFAULT_GROQ_TEXT_MODEL = 'openai/gpt-oss-120b';
 const EMBEDDING_MODEL = 'gemini-embedding-2';
 const EMBEDDING_DIM = 768;
 
-const DEPRECATED_PREFIXES = ['gemini-2.5-', 'gemini-2.0-', 'gemini-1.5-', 'gemini-1.0-', 'gemini-4-argon'];
+const DEPRECATED_PREFIXES = ['gemini-2.5-', 'gemini-2.0-', 'gemini-1.5-', 'gemini-1.0-', 'gemini-4-argon', 'imagen-'];
 
 let cachedGenAI = null;
 
@@ -14,6 +15,15 @@ function resolveGeminiTextModel(override) {
   if (DEPRECATED_PREFIXES.some((prefix) => candidate.startsWith(prefix))) {
     console.warn(`[SynthPolis] Model "${candidate}" is deprecated; substituting "${DEFAULT_GEMINI_TEXT_MODEL}".`);
     return DEFAULT_GEMINI_TEXT_MODEL;
+  }
+  return candidate;
+}
+
+export function resolveGeminiImageModel(override) {
+  const candidate = (override || process.env.GEMINI_IMAGE_MODEL || DEFAULT_GEMINI_IMAGE_MODEL).trim();
+  if (DEPRECATED_PREFIXES.some((prefix) => candidate.startsWith(prefix))) {
+    console.warn(`[SynthPolis] Image model "${candidate}" is deprecated; substituting "${DEFAULT_GEMINI_IMAGE_MODEL}".`);
+    return DEFAULT_GEMINI_IMAGE_MODEL;
   }
   return candidate;
 }
@@ -54,14 +64,17 @@ function parseJsonSafe(rawText) {
  */
 export async function generateEmbedding768(content) {
   const ai = getGeminiClient();
+  const isMultimodal = Array.isArray(content);
+
+  // Per Gemini Embedding 2 guidance, omit taskType on aggregated multimodal inputs
+  const config = isMultimodal
+    ? { outputDimensionality: EMBEDDING_DIM }
+    : { taskType: 'SEMANTIC_SIMILARITY', outputDimensionality: EMBEDDING_DIM };
 
   const response = await ai.models.embedContent({
     model: EMBEDDING_MODEL,
     contents: content,
-    config: {
-      taskType: 'SEMANTIC_SIMILARITY',
-      outputDimensionality: EMBEDDING_DIM,
-    },
+    config,
   });
 
   const values = response?.embeddings?.[0]?.values;
@@ -78,6 +91,96 @@ export async function generateEmbedding768(content) {
   }
 
   return values;
+}
+
+/**
+ * Generates a single aggregated 768d embedding combining caption/post text and an
+ * inline PNG/JPEG image in the exact same `gemini-embedding-2` vector space.
+ * Falls back to text-only embedding for unsupported image MIME types (e.g. WebP).
+ */
+export async function generateMultimodalEmbedding768({ text, imageBase64, mimeType }) {
+  const cleanText = String(text || '').trim();
+  const normMime = String(mimeType || '').trim().toLowerCase();
+  const supportsImage = normMime === 'image/png' || normMime === 'image/jpeg';
+
+  if (imageBase64 && supportsImage) {
+    const parts = [];
+    if (cleanText) parts.push(cleanText);
+    parts.push({ inlineData: { mimeType: normMime, data: imageBase64 } });
+    return generateEmbedding768(parts);
+  }
+
+  return generateEmbedding768(cleanText);
+}
+
+/**
+ * Generates an image using the Gemini Interactions API (default: `gemini-3.1-flash-lite-image`,
+ * Paid Tier, $0.0336/1K image). Uses stable `v1` surface (no `response_modalities`).
+ */
+export async function generateImageWithGemini({
+  prompt,
+  apiKeyOverride = null,
+  modelOverride = null,
+  aspectRatio = '4:3',
+  imageSize = '1K',
+  timeoutMs = 35000,
+}) {
+  const apiKey = apiKeyOverride || process.env.GEMINI_IMAGE_API_KEY || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (!apiKey) {
+    const err = new Error('[SynthPolis] Missing Gemini API key for image generation.');
+    err.code = 'missing_api_key';
+    throw err;
+  }
+
+  const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs } });
+  const model = resolveGeminiImageModel(modelOverride);
+
+  try {
+    const interaction = await ai.interactions.create({
+      model,
+      input: String(prompt || '').trim(),
+      store: false,
+      response_format: {
+        type: 'image',
+        aspect_ratio: aspectRatio,
+        image_size: imageSize,
+      },
+    });
+
+    let imageBlock = interaction?.output_image || null;
+    if (!imageBlock?.data && Array.isArray(interaction?.steps)) {
+      for (const step of interaction.steps) {
+        if (step?.type !== 'model_output' || !Array.isArray(step?.content)) continue;
+        const found = step.content.find((item) => item?.type === 'image' && item?.data);
+        if (found) {
+          imageBlock = found;
+          break;
+        }
+      }
+    }
+
+    if (!imageBlock?.data) {
+      const err = new Error(`[SynthPolis] No image returned by ${model}.`);
+      err.code = 'empty_image_output';
+      throw err;
+    }
+
+    const mimeType = String(imageBlock.mime_type || 'image/jpeg').toLowerCase();
+    const buffer = Buffer.from(imageBlock.data, 'base64');
+    return {
+      base64: imageBlock.data,
+      mimeType,
+      buffer,
+      modelUsed: model,
+    };
+  } catch (err) {
+    const msg = String(err?.message || err || '');
+    const wrapped = new Error(msg.slice(0, 280));
+    wrapped.code = err?.code || 'image_gen_failed';
+    wrapped.isQuotaBlock = /\b429\b|rate limit|quota|resource_exhausted/i.test(msg);
+    wrapped.isFreeTierDisabled = /limit:\s*0|free tier|paid tier|billing/i.test(msg);
+    throw wrapped;
+  }
 }
 
 /**
@@ -209,6 +312,7 @@ export async function generateStructuredIntent({
 
 export const LLM_CONSTANTS = Object.freeze({
   DEFAULT_GEMINI_TEXT_MODEL,
+  DEFAULT_GEMINI_IMAGE_MODEL,
   EMBEDDING_MODEL,
   EMBEDDING_DIM,
 });

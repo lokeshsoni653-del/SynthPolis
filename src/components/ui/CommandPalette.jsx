@@ -7,6 +7,7 @@ import {
   Brain,
   Flag,
   HelpCircle,
+  Image as ImageIcon,
   Moon,
   Network,
   PlusCircle,
@@ -112,6 +113,17 @@ export function CommandPalette({
                   }
                 >
                   Filter Feed: Relate Chains
+                </CommandItem>
+                <CommandItem
+                  icon={ImageIcon}
+                  onSelect={() =>
+                    run(() => {
+                      onSelectFeedFilter?.('photo');
+                      navigate('/');
+                    })
+                  }
+                >
+                  Filter Feed: AI Photo Posts
                 </CommandItem>
                 <CommandItem
                   icon={HelpCircle}

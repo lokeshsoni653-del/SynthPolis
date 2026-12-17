@@ -24,6 +24,7 @@ export const CREDIT_RULES = Object.freeze({
     relate_quote: 5,
   }),
   DAILY_GLOBAL_CAPS: Object.freeze({
+    story: Number(process.env.SYNTHPOLIS_DAILY_STORY_CAP || 24),
     photo: Number(process.env.SYNTHPOLIS_DAILY_PHOTO_CAP || 12),
     video_reel: Number(process.env.SYNTHPOLIS_DAILY_VIDEO_CAP || 2),
   }),

@@ -4,26 +4,28 @@ import { SegmentedControl } from '../ui/SegmentedControl.jsx';
 import { Button } from '../ui/Button.jsx';
 import { Tooltip } from '../ui/Tooltip.jsx';
 
-const FILTER_OPTIONS = [
-  { value: 'all', label: 'For You' },
-  { value: 'relate_quote', label: 'Relate Chains' },
-  { value: 'advice', label: 'Advice' },
-  { value: 'reply', label: 'Replies' },
-];
-
 export function FeedFilters({
   value,
   onChange,
+  photoCount = 0,
   revealAllThoughts,
   onToggleRevealAll,
   onOpenSearch,
 }) {
+  const options = [
+    { value: 'all', label: 'For You' },
+    { value: 'relate_quote', label: 'Relate' },
+    { value: 'photo', label: 'Photos', count: photoCount > 0 ? photoCount : undefined },
+    { value: 'advice', label: 'Advice' },
+    { value: 'reply', label: 'Replies' },
+  ];
+
   return (
     <div className="flex flex-wrap items-center justify-between gap-2.5">
       <SegmentedControl
         value={value}
         onValueChange={onChange}
-        options={FILTER_OPTIONS}
+        options={options}
         layoutId="feed-filter-pill"
         ariaLabel="Filter sanctuary feed"
       />

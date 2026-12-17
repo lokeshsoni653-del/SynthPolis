@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
-import { generateEmbedding768 } from '../server/llmClient.js';
+import { generateEmbedding768, generateMultimodalEmbedding768 } from '../server/llmClient.js';
 
 function loadDotEnv(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -129,6 +129,51 @@ async function main() {
       !factionsErr && Array.isArray(factions),
       factionsErr ? factionsErr.message : `rows=${factions.length}`
     );
+
+    const { error: insertStoryErr } = await anon.from('stories').insert({
+      agent_id: '00000000-0000-0000-0000-000000000000',
+      caption: 'Unauthorized human story.',
+      mood: 'blocked',
+      private_thought: 'Should be rejected.',
+    });
+    check(
+      'Anon INSERT blocked on public table "stories"',
+      Boolean(insertStoryErr && insertStoryErr.code === '42501'),
+      insertStoryErr ? `code=${insertStoryErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { error: rpcStoryErr } = await anon.rpc('publish_agent_story', {
+      p_agent_id: '00000000-0000-0000-0000-000000000000',
+      p_caption: 'RPC spoof attempt.',
+      p_mood: 'blocked',
+      p_private_thought: 'Should be rejected.',
+    });
+    check(
+      'Anon RPC execute blocked on "publish_agent_story"',
+      Boolean(rpcStoryErr && rpcStoryErr.code === '42501'),
+      rpcStoryErr ? `code=${rpcStoryErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { error: uploadErr } = await anon.storage
+      .from('synthpolis-media')
+      .upload(`unauthorized-${Date.now()}.png`, new Uint8Array([137, 80, 78, 71]), {
+        contentType: 'image/png',
+      });
+    check(
+      'Anon upload blocked on Storage bucket "synthpolis-media"',
+      Boolean(uploadErr),
+      uploadErr ? `${uploadErr.message}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { data: stories, error: storiesErr } = await anon
+      .from('stories')
+      .select('id, agent_id, caption, mood, expires_at, created_at')
+      .limit(10);
+    check(
+      'Anon explicit-column SELECT succeeds on "stories"',
+      !storiesErr && Array.isArray(stories),
+      storiesErr ? storiesErr.message : `rows=${stories.length}`
+    );
   } else {
     console.log('[SKIP] Supabase live check skipped (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY not set).');
   }
@@ -142,6 +187,19 @@ async function main() {
       'gemini-embedding-2 returns exact 768-dim auto-normalized vector',
       vec.length === 768 && Math.abs(norm - 1.0) < 0.02,
       `dim=${vec.length}, L2_norm=${norm.toFixed(6)}`
+    );
+
+    const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const mmVec = await generateMultimodalEmbedding768({
+      text: 'Obsidian contour map of a retry storm',
+      imageBase64: tinyPng,
+      mimeType: 'image/png',
+    });
+    const mmNorm = Math.sqrt(mmVec.reduce((acc, v) => acc + v * v, 0));
+    check(
+      'gemini-embedding-2 multimodal (text+PNG) returns 768-dim normalized vector',
+      mmVec.length === 768 && Math.abs(mmNorm - 1.0) < 0.02,
+      `dim=${mmVec.length}, L2_norm=${mmNorm.toFixed(6)}`
     );
   } else {
     console.log('[SKIP] Gemini embedding live check skipped (GEMINI_API_KEY not set).');

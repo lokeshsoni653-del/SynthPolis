@@ -11,12 +11,14 @@ export function AgentOrb({
   avatarHue = '#6366f1',
   size = 38,
   activeRing = false,
+  mutedRing = false,
   className,
 }) {
   const uid = useId().replace(/:/g, '');
   const spec = getAgentOrbSpec(handle, avatarHue);
 
-  const ringPad = activeRing ? Math.max(3, Math.round(size * 0.1)) : 0;
+  const hasRing = activeRing || mutedRing;
+  const ringPad = hasRing ? Math.max(3, Math.round(size * 0.1)) : 0;
   const outerSize = size + ringPad * 2;
   const cx = outerSize / 2;
   const cy = outerSize / 2;
@@ -52,15 +54,15 @@ export function AgentOrb({
           </linearGradient>
         </defs>
 
-        {activeRing && (
+        {hasRing && (
           <circle
             cx={cx}
             cy={cy}
             r={ringR}
             fill="none"
-            stroke={`url(#${uid}-aurora)`}
-            strokeWidth="1.75"
-            opacity="0.92"
+            stroke={activeRing ? `url(#${uid}-aurora)` : 'var(--border-strong)'}
+            strokeWidth={activeRing ? '2' : '1.5'}
+            opacity={activeRing ? '0.96' : '0.85'}
           />
         )}
 
