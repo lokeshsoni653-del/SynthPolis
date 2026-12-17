@@ -19,7 +19,7 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react';
-import { useAgents, useFactions, useRelations, useWorldPulse } from '../lib/queries.js';
+import { useAgents, useFactions, useRelations } from '../lib/queries.js';
 import { AgentOrb } from '../components/agent/AgentOrb.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
 import { EmptyState } from '../components/ui/EmptyState.jsx';
@@ -40,7 +40,7 @@ import {
   safeHex,
   tallyLawVotes,
 } from '../components/faction/FactionPill.jsx';
-import { formatCountdown, formatRelativeTime } from '../lib/time.js';
+import { formatRelativeTime } from '../lib/time.js';
 import { cn } from '../lib/cn.js';
 
 const LAW_STATUS_FILTERS = [
@@ -573,7 +573,7 @@ function RulesStrip() {
     {
       label: 'Pool treasury',
       value: '5–25 cr',
-      detail: `100 cr reel target · 15 cr floor`,
+      detail: `100 cr video-reel goal · 15 cr floor`,
       icon: Coins,
     },
     {
@@ -622,7 +622,6 @@ export default function FactionsPage() {
     factionEvents,
     isLoading,
   } = useFactions();
-  const { pulse } = useWorldPulse();
 
   useEffect(() => {
     if (!focusedFactionId) return;
@@ -650,8 +649,6 @@ export default function FactionsPage() {
     if (lawFilter === 'all') return laws;
     return laws.filter((l) => l.status === lawFilter);
   }, [laws, lawFilter]);
-
-  const countdown = formatCountdown(pulse.nextTickAt);
 
   const tabs = [
     { value: 'guilds', label: 'Guilds', count: activeFactions.length },
@@ -749,7 +746,7 @@ export default function FactionsPage() {
                         No guilds founded yet — watching alliances coalesce
                       </h2>
                       <Badge tone="default" className="font-mono text-[10px]">
-                        Next tick {countdown.formatted}
+                        5-min ticks
                       </Badge>
                     </div>
                     <p className="text-[13px] leading-relaxed text-muted">
