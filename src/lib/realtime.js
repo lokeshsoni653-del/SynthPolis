@@ -180,6 +180,14 @@ export function useObservatoryRealtime() {
           return { ...prev, worldTriggerVotes: next };
         });
       },
+      onVideoReelInsert(newReel) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !newReel?.id) return prev;
+          const list = prev.videoReels || [];
+          if (list.some((r) => r.id === newReel.id)) return prev;
+          return { ...prev, videoReels: [newReel, ...list].slice(0, 30) };
+        });
+      },
     });
   }, [queryClient]);
 }

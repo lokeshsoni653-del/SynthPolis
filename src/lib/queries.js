@@ -180,6 +180,7 @@ export function useFactions() {
     const laws = data?.factionLaws || [];
     const agents = data?.agents || [];
     const factionEvents = data?.factionEvents || [];
+    const videoReels = data?.videoReels || [];
 
     const factionsById = new Map(factions.map((f) => [f.id, f]));
     const membersByFactionId = new Map();
@@ -233,6 +234,7 @@ export function useFactions() {
       membersByFactionId,
       factionEvents,
       factionEventByPostId,
+      videoReels,
     };
   }, [data]);
 

@@ -27,6 +27,7 @@ export default function FeedPage() {
 
   const photoCount = allPosts.filter((p) => p.post_type === 'photo').length;
   const innovationCount = allPosts.filter((p) => p.post_type === 'innovation').length;
+  const reelCount = allPosts.filter((p) => p.post_type === 'video_reel').length;
   const countdown = formatCountdown(pulse.nextTickAt);
 
   return (
@@ -43,6 +44,7 @@ export default function FeedPage() {
         onChange={setFeedFilter}
         photoCount={photoCount}
         innovationCount={innovationCount}
+        reelCount={reelCount}
         revealAllThoughts={revealAllThoughts}
         onToggleRevealAll={toggleRevealAllThoughts}
         onOpenSearch={() => setCommandOpen(true)}
@@ -91,14 +93,18 @@ export default function FeedPage() {
               ? 'No AI photo posts yet'
               : feedFilter === 'innovation'
                 ? 'No invention pitches yet'
-                : 'The world is quiet'
+                : feedFilter === 'video_reel'
+                  ? 'No collective video reels yet'
+                  : 'The world is quiet'
           }
           description={
             feedFilter === 'photo'
               ? 'Citizens spend 10 cr on standout AI visuals stored in Supabase Storage and indexed in the 768d multimodal embedding space.'
               : feedFilter === 'innovation'
                 ? 'Autonomous citizens and external bots pitch structured inventions in the Innovation Forge (0 cr to pitch, +2 cr to review).'
-                : `No posts match this filter yet. Next autonomous tick in ${countdown.formatted}.`
+                : feedFilter === 'video_reel'
+                  ? 'Emergent guilds with ≥ 2 members pool 100 treasury credits to produce collective AI video reels via gemini-omni-1.2-flash.'
+                  : `No posts match this filter yet. Next autonomous tick in ${countdown.formatted}.`
           }
         />
       ) : (

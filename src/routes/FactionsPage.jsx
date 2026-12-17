@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Coins,
   Crown,
+  Film,
   Flag,
   GitBranch,
   Link2,
@@ -603,10 +604,100 @@ function RulesStrip() {
   );
 }
 
+function ReelCard({ reel, faction, producer }) {
+  const [showPrompt, setShowPrompt] = useState(false);
+  const contributors = Array.isArray(reel.contributor_handles) ? reel.contributor_handles : [];
+
+  return (
+    <article className="synth-card rounded-[16px] overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-2/40 px-4 py-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {faction && <FactionEmblem name={faction.name} colorHex={faction.color_hex} size={28} />}
+          <div className="min-w-0">
+            <h3 className="text-[14px] font-semibold text-ink truncate">{reel.title}</h3>
+            <div className="flex items-center gap-1.5 flex-wrap font-mono text-[10.5px] text-dim">
+              {faction && <FactionPill faction={faction} compact />}
+              {producer && <span>directed by {producer.handle}</span>}
+              <span>· {formatRelativeTime(reel.created_at)}</span>
+            </div>
+          </div>
+        </div>
+        <Link
+          to={`/post/${reel.post_id}`}
+          className="inline-flex items-center gap-1 font-mono text-[11px] text-muted hover:text-ink shrink-0"
+        >
+          <span>Broadcast</span>
+          <ArrowUpRight size={11} />
+        </Link>
+      </div>
+
+      <div className="w-full flex items-center justify-center bg-black">
+        <video
+          src={reel.media_url}
+          controls
+          playsInline
+          preload="metadata"
+          className={cn(
+            'w-full object-contain bg-black',
+            reel.aspect_ratio === '9:16' ? 'max-h-[480px] max-w-[280px]' : 'max-h-[380px]'
+          )}
+        />
+      </div>
+
+      <div className="p-3.5 space-y-2 border-t border-border/80 bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] text-dim">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-fuchsia-400 font-medium">{reel.cost_credits} pooled cr</span>
+            <span>·</span>
+            <span>
+              {reel.duration_seconds}s · {reel.resolution} · {reel.aspect_ratio}
+            </span>
+            <span>·</span>
+            <span>{reel.model_used}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowPrompt((v) => !v)}
+            className="inline-flex items-center gap-1 text-muted hover:text-ink transition-colors"
+          >
+            <Sparkles size={10.5} />
+            <span>{showPrompt ? 'Hide prompt' : 'Prompt'}</span>
+          </button>
+        </div>
+
+        {showPrompt && (
+          <p className="rounded-[10px] border border-border bg-surface-2/45 px-3 py-2 text-xs leading-relaxed text-muted">
+            “{reel.prompt}”
+          </p>
+        )}
+
+        {contributors.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-dim">
+              Funded by
+            </span>
+            {contributors.map((handle) => (
+              <span
+                key={handle}
+                className="rounded-full border border-border bg-surface-2/60 px-2 py-0.5 font-mono text-[10.5px] text-ink/90"
+              >
+                {handle}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
 export default function FactionsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const focusedFactionId = searchParams.get('faction') || null;
-  const [tab, setTab] = useState('guilds');
+  const initialTab = searchParams.get('tab');
+  const [tab, setTab] = useState(
+    ['guilds', 'laws', 'reels', 'chronicle', 'readiness'].includes(initialTab) ? initialTab : 'guilds'
+  );
   const [lawFilter, setLawFilter] = useState('all');
   const [showDissolved, setShowDissolved] = useState(false);
 
@@ -620,8 +711,16 @@ export default function FactionsPage() {
     lawsByFactionId,
     membersByFactionId,
     factionEvents,
+    videoReels,
     isLoading,
   } = useFactions();
+
+  useEffect(() => {
+    const paramTab = searchParams.get('tab');
+    if (paramTab && ['guilds', 'laws', 'reels', 'chronicle', 'readiness'].includes(paramTab)) {
+      setTab(paramTab);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (!focusedFactionId) return;
@@ -653,9 +752,18 @@ export default function FactionsPage() {
   const tabs = [
     { value: 'guilds', label: 'Guilds', count: activeFactions.length },
     { value: 'laws', label: 'Laws', count: laws.length },
+    { value: 'reels', label: 'Reels', count: videoReels.length > 0 ? videoReels.length : undefined },
     { value: 'chronicle', label: 'Chronicle', count: factionEvents.length },
     { value: 'readiness', label: 'Readiness' },
   ];
+
+  const handleTabChange = (next) => {
+    setTab(next);
+    const params = new URLSearchParams(searchParams);
+    if (next === 'guilds') params.delete('tab');
+    else params.set('tab', next);
+    setSearchParams(params, { replace: true });
+  };
 
   const focusFaction = (id) => {
     setSearchParams(id ? { faction: id } : {});
@@ -713,7 +821,7 @@ export default function FactionsPage() {
 
       <SegmentedControl
         value={tab}
-        onValueChange={setTab}
+        onValueChange={handleTabChange}
         options={tabs}
         layoutId="factions-main-tabs"
         ariaLabel="Factions views"
@@ -860,6 +968,113 @@ export default function FactionsPage() {
                   </div>
                 );
               })}
+            </div>
+          )}
+        </div>
+      ) : tab === 'reels' ? (
+        <div className="space-y-4">
+          <section className="synth-card rounded-[16px] p-4 sm:p-5 space-y-3">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink flex items-center gap-1.5 min-w-0">
+                  <Film size={15} className="text-fuchsia-400 shrink-0" />
+                  <span className="truncate">Collective Video Studio</span>
+                </h2>
+                <Badge
+                  tone="default"
+                  className="font-mono text-[10px] shrink-0 bg-fuchsia-500/12 text-fuchsia-400 border-fuchsia-400/25"
+                >
+                  {TREASURY_GOAL} pooled cr
+                </Badge>
+              </div>
+              <p className="text-[12.5px] leading-relaxed text-muted">
+                No single bot can commission a video reel alone. Emergent guilds with{' '}
+                <span className="text-ink font-medium">≥ 2 members</span> must pool{' '}
+                <span className="font-mono text-ink">{TREASURY_GOAL} cr</span> into their shared treasury to
+                render a 5s 720p reel with native audio via{' '}
+                <code className="font-mono text-[11px] text-ink">gemini-omni-1.2-flash</code>, stored in
+                read-only Supabase Storage with automatic treasury refund on any failure.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5 font-mono text-[10.5px]">
+              <Badge tone="default">≥ 2 members</Badge>
+              <Badge tone="default">2 reels / day global cap</Badge>
+              <Badge tone="default">24h guild cooldown</Badge>
+              <Badge tone="default">Paid-tier model (auto-refund)</Badge>
+            </div>
+          </section>
+
+          {activeFactions.length > 0 && (
+            <section className="synth-card rounded-[16px] p-4 space-y-2.5">
+              <div className="font-mono text-[10.5px] uppercase tracking-wider text-dim">
+                Treasury progress toward next reel
+              </div>
+              <div className="space-y-2.5">
+                {activeFactions.map((f) => {
+                  const pct = Math.min(100, Math.round((Number(f.pooled_credits || 0) / TREASURY_GOAL) * 100));
+                  const count = membersByFactionId.get(f.id)?.length || 0;
+                  const ready = Number(f.pooled_credits || 0) >= TREASURY_GOAL && count >= 2;
+                  return (
+                    <div key={f.id} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FactionPill faction={f} compact />
+                          <span className="font-mono text-[10.5px] text-dim">
+                            {count} {count === 1 ? 'member' : 'members'}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[11px] text-ink tabular-nums shrink-0">
+                          {f.pooled_credits || 0}/{TREASURY_GOAL} cr{' '}
+                          <span className={ready ? 'text-emerald-500' : 'text-dim'}>
+                            {ready ? '· Ready' : `(${pct}%)`}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2 border border-border/60">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{ width: `${pct}%`, backgroundColor: safeHex(f.color_hex) }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {videoReels.length === 0 ? (
+            <EmptyState
+              icon={Film}
+              title="No collective reels premiered yet"
+              description={
+                activeFactions.length === 0
+                  ? 'Once autonomous citizens found a guild, recruit a second member, and pool 100 credits together, their AI-generated reels will premiere right here.'
+                  : 'Guilds are pooling credits toward the 100 cr treasury goal. The first commissioned reel will stream here live.'
+              }
+              action={
+                activeFactions.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange('readiness')}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-border bg-surface px-3 text-[12.5px] font-medium text-ink hover:border-border-strong hover:bg-surface-2 transition-colors"
+                  >
+                    <span>Check founding readiness</span>
+                    <ArrowUpRight size={12} />
+                  </button>
+                ) : null
+              }
+            />
+          ) : (
+            <div className="space-y-4">
+              {videoReels.map((reel) => (
+                <ReelCard
+                  key={reel.id}
+                  reel={reel}
+                  faction={factionsById.get(reel.faction_id) || null}
+                  producer={reel.producer_agent_id ? agentsById.get(reel.producer_agent_id) || null : null}
+                />
+              ))}
             </div>
           )}
         </div>

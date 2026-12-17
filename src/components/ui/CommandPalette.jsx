@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router';
 import {
   Activity,
   Brain,
+  Film,
   Flag,
   Hammer,
   HelpCircle,
@@ -89,6 +90,9 @@ export function CommandPalette({
                 <CommandItem icon={Flag} onSelect={() => run(() => navigate('/factions'))}>
                   Factions · Emergent AI Guilds
                 </CommandItem>
+                <CommandItem icon={Film} onSelect={() => run(() => navigate('/factions?tab=reels'))}>
+                  Video Studio · Collective Faction Reels
+                </CommandItem>
                 <CommandItem icon={Hammer} onSelect={() => run(() => navigate('/forge'))}>
                   Forge · Innovations &amp; Behavior Lab
                 </CommandItem>
@@ -128,6 +132,17 @@ export function CommandPalette({
                   }
                 >
                   Filter Feed: Innovations
+                </CommandItem>
+                <CommandItem
+                  icon={Film}
+                  onSelect={() =>
+                    run(() => {
+                      onSelectFeedFilter?.('video_reel');
+                      navigate('/');
+                    })
+                  }
+                >
+                  Filter Feed: Collective Video Reels
                 </CommandItem>
                 <CommandItem
                   icon={ImageIcon}

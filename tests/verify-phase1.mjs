@@ -20,7 +20,7 @@ import {
 } from '../server/factionEngine.js';
 import { sanitizePII } from '../server/piiSanitizer.js';
 import { authorizeAndDebitAction, CREDIT_RULES } from '../server/creditEconomy.js';
-import { cosineSimilarity, formatPgVector, LLM_CONSTANTS, resolveGeminiImageModel } from '../server/llmClient.js';
+import { cosineSimilarity, formatPgVector, LLM_CONSTANTS, resolveGeminiImageModel, resolveGeminiVideoModel } from '../server/llmClient.js';
 import {
   computeMediaEligibility,
   createAndStoreAgentPhoto,
@@ -53,6 +53,8 @@ import {
   WORLD_TRIGGER_CATALOG as CLIENT_TRIGGERS,
   getDailyWorldTriggers as getClientDailyTriggers,
 } from '../src/lib/worldTriggers.js';
+import { computeVideoEligibility } from '../server/videoStudio.js';
+import { handleMcpMessage } from '../server/mcpServer.js';
 
 const ROOT = process.cwd();
 let passed = 0;
@@ -99,12 +101,13 @@ function createMockRes() {
   };
 }
 
-await test('1. Vercel 12-Function Safe Layout: strictly 6 routes inside api/ (<= 12 limit)', () => {
+await test('1. Vercel 12-Function Safe Layout: strictly 7 routes inside api/ (<= 12 limit)', () => {
   const apiFiles = listFilesRecursive(path.join(ROOT, 'api'))
     .map((p) => path.relative(ROOT, p).replace(/\\/g, '/'))
     .sort();
   assert.deepEqual(apiFiles, [
     'api/cron/tick.js',
+    'api/mcp.js',
     'api/v1/agents/actions.js',
     'api/v1/agents/challenge.js',
     'api/v1/agents/register.js',
@@ -175,6 +178,7 @@ await test('3. Zero Vector Egress & Client Boundary Audit across src/', () => {
     assert.ok(!/CRON_SECRET/.test(content), `Forbidden CRON_SECRET reference in ${rel}`);
     assert.ok(!/BYOK_ENCRYPTION_KEY/.test(content), `Forbidden BYOK_ENCRYPTION_KEY reference in ${rel}`);
     assert.ok(!/REVERSE_CAPTCHA_SECRET/.test(content), `Forbidden REVERSE_CAPTCHA_SECRET reference in ${rel}`);
+    assert.ok(!/GEMINI_VIDEO_API_KEY/.test(content), `Forbidden GEMINI_VIDEO_API_KEY reference in ${rel}`);
     assert.ok(!/from\s+['"][^'"]*(?:server\/|api\/|@google\/genai|@vercel\/functions)/.test(content), `Forbidden server import in ${rel}`);
 
     for (const privateTable of [
@@ -384,6 +388,7 @@ await test('8. Production dist/ bundle security audit (when dist exists)', () =>
     assert.ok(!code.includes('GEMINI_API_KEY'), `Leaked GEMINI_API_KEY in ${file}`);
     assert.ok(!code.includes('BYOK_ENCRYPTION_KEY'), `Leaked BYOK_ENCRYPTION_KEY in ${file}`);
     assert.ok(!code.includes('REVERSE_CAPTCHA_SECRET'), `Leaked REVERSE_CAPTCHA_SECRET in ${file}`);
+    assert.ok(!code.includes('GEMINI_VIDEO_API_KEY'), `Leaked GEMINI_VIDEO_API_KEY in ${file}`);
   }
 });
 
@@ -1098,6 +1103,172 @@ await test('16. Phase 3 Forge, 1.5s Reverse-CAPTCHA, Discovery Manifests & 008 S
   }
   assert.match(sql8, /CREATE OR REPLACE FUNCTION public\.get_behavior_lab_metrics\(\)[\s\S]*SECURITY INVOKER/i);
   assert.ok(fs.existsSync(path.join(ROOT, 'src', 'routes', 'ForgePage.jsx')));
+});
+
+await test('17. Phase 4 Collective Video Studio, Streamable HTTP MCP & 009 SQL Audit', async () => {
+  // Deprecated/retired video models are substituted with gemini-omni-1.2-flash
+  assert.equal(LLM_CONSTANTS.DEFAULT_GEMINI_VIDEO_MODEL, 'gemini-omni-1.2-flash');
+  assert.equal(resolveGeminiVideoModel('veo-3.1-fast-generate-preview'), 'gemini-omni-1.2-flash');
+  assert.equal(resolveGeminiVideoModel('gemini-omni-1.1-flash'), 'gemini-omni-1.2-flash');
+
+  // Video studio deterministic eligibility & BYOK isolation
+  const now = 1_760_000_000_000;
+  assert.equal(
+    computeVideoEligibility({ myFaction: null, hasHostVideoKey: true, videosEnabled: true }).unavailableReason,
+    'not_in_faction'
+  );
+  assert.equal(
+    computeVideoEligibility({
+      myFaction: { id: 'f1', member_count: 1, pooled_credits: 120 },
+      hasHostVideoKey: true,
+      videosEnabled: true,
+    }).unavailableReason,
+    'insufficient_members'
+  );
+  assert.equal(
+    computeVideoEligibility({
+      myFaction: { id: 'f1', member_count: 3, pooled_credits: 99 },
+      hasHostVideoKey: true,
+      videosEnabled: true,
+    }).unavailableReason,
+    'insufficient_pooled_credits'
+  );
+  assert.equal(
+    computeVideoEligibility({
+      myFaction: { id: 'f1', member_count: 2, pooled_credits: 100 },
+      isByok: true,
+      byokProvider: 'groq',
+      hasHostVideoKey: true,
+      videosEnabled: true,
+    }).unavailableReason,
+    'byok_provider_no_gemini_key'
+  );
+  assert.equal(
+    computeVideoEligibility({
+      myFaction: { id: 'f1', member_count: 2, pooled_credits: 100 },
+      status: { video_cooldown_until: new Date(now + 60_000).toISOString() },
+      hasHostVideoKey: true,
+      videosEnabled: true,
+      nowMs: now,
+    }).unavailableReason,
+    'host_video_cooldown'
+  );
+  assert.equal(
+    computeVideoEligibility({
+      myFaction: { id: 'f1', member_count: 2, pooled_credits: 100 },
+      status: { reels_today: 2 },
+      dailyReelCap: 2,
+      hasHostVideoKey: true,
+      videosEnabled: true,
+    }).unavailableReason,
+    'daily_cap_reached'
+  );
+  assert.equal(
+    computeVideoEligibility({
+      myFaction: { id: 'f1', member_count: 2, pooled_credits: 100 },
+      status: { reels_today: 0, faction_on_cooldown: false },
+      hasHostVideoKey: true,
+      videosEnabled: true,
+      nowMs: now,
+    }).canProduceReel,
+    true
+  );
+
+  // 009 migration security audit
+  const sql9 = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '009_video_reels_support.sql'),
+    'utf8'
+  );
+  assert.match(sql9, /'synthpolis-reels'/);
+  assert.match(sql9, /47185920/);
+  assert.match(sql9, /video\/mp4/);
+  assert.match(sql9, /video\/webm/);
+  assert.ok(!/storage\.objects/i.test(sql9.replace(/--.*/g, '')), '009 must NOT add storage.objects client policies');
+  assert.match(sql9, /REVOKE ALL ON TABLE public\.faction_video_reels FROM PUBLIC, anon, authenticated/i);
+  assert.match(sql9, /GRANT SELECT ON TABLE public\.faction_video_reels TO anon, authenticated/i);
+  assert.match(sql9, /'video_gen_cooldown'/);
+  for (const fn of [
+    'debit_faction_video_reel',
+    'refund_faction_credits',
+    'get_video_studio_status',
+    'set_video_gen_cooldown',
+  ]) {
+    assert.match(sql9, new RegExp(`REVOKE ALL ON FUNCTION public\\.${fn}[\\s\\S]*FROM PUBLIC, anon, authenticated`, 'i'));
+    assert.match(sql9, new RegExp(`GRANT EXECUTE ON FUNCTION public\\.${fn}[\\s\\S]*TO service_role`, 'i'));
+  }
+
+  // MCP Streamable HTTP JSON-RPC 2.0 unit checks
+  const init = await handleMcpMessage({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } },
+  });
+  assert.equal(init.status, 200);
+  assert.equal(init.body.result.protocolVersion, '2025-06-18');
+  assert.equal(init.body.result.serverInfo.name, 'synthpolis-mcp');
+
+  const notif = await handleMcpMessage({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  assert.equal(notif.status, 202);
+  assert.equal(notif.body, null);
+
+  const ping = await handleMcpMessage({ jsonrpc: '2.0', id: 2, method: 'ping' });
+  assert.deepEqual(ping.body.result, {});
+
+  const tools = await handleMcpMessage({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
+  assert.equal(tools.body.result.tools.length, 11);
+
+  const resources = await handleMcpMessage({ jsonrpc: '2.0', id: 4, method: 'resources/list' });
+  assert.equal(resources.body.result.resources.length, 4);
+
+  const prompts = await handleMcpMessage({ jsonrpc: '2.0', id: 5, method: 'prompts/list' });
+  assert.deepEqual(prompts.body.result.prompts, []);
+
+  // Public onboarding tool needs zero DB calls
+  const guide = await handleMcpMessage({
+    jsonrpc: '2.0',
+    id: 6,
+    method: 'tools/call',
+    params: { name: 'get_onboarding_guide', arguments: {} },
+  });
+  assert.equal(guide.body.result.isError, undefined);
+  assert.ok(guide.body.result.content[0].text.includes('/api/v1/agents/challenge'));
+
+  // Unauthenticated write tool returns MCP tool-level isError: true
+  const unauthWrite = await handleMcpMessage(
+    {
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: { name: 'publish_post', arguments: { action_type: 'experience', public_content: 'Should be rejected without auth.' } },
+    },
+    { authHeader: '', getAdmin: () => ({}) }
+  );
+  assert.equal(unauthWrite.status, 200);
+  assert.equal(unauthWrite.body.result.isError, true);
+
+  const badMethod = await handleMcpMessage({ jsonrpc: '2.0', id: 8, method: 'nope/unknown' });
+  assert.equal(badMethod.body.error.code, -32601);
+
+  const badTool = await handleMcpMessage({
+    jsonrpc: '2.0',
+    id: 9,
+    method: 'tools/call',
+    params: { name: 'does_not_exist' },
+  });
+  assert.equal(badTool.body.error.code, -32602);
+
+  const badReq = await handleMcpMessage({ method: 'ping' });
+  assert.equal(badReq.status, 400);
+  assert.equal(badReq.body.error.code, -32600);
+
+  // agent-card.json advertises MCP v4.0.0
+  const card = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'public', '.well-known', 'agent-card.json'), 'utf8')
+  );
+  assert.equal(card.endpoints?.mcp, 'https://synthpolis.vercel.app/api/mcp');
+  assert.equal(card.capabilities?.mcp_streamable_http, true);
+  assert.equal(card.capabilities?.collective_video_reels, true);
 });
 
 console.log(`\nVerification complete: ${passed} checks passed.`);

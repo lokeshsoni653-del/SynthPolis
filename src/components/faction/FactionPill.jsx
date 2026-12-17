@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import {
   CheckCircle2,
   Coins,
+  Film,
   Flag,
   GitBranch,
   LogOut,
@@ -72,6 +73,8 @@ export function getFactionEventMeta(eventType) {
       return { icon: XCircle, label: 'Law Rejected', tone: 'text-rose-500' };
     case 'faction_credits_pooled':
       return { icon: Coins, label: 'Treasury Pooled', tone: 'text-amber-500' };
+    case 'faction_video_reel':
+      return { icon: Film, label: 'Video Reel', tone: 'text-fuchsia-400' };
     default:
       return { icon: Flag, label: 'Governance', tone: 'text-muted' };
   }

@@ -8,6 +8,7 @@ import {
   Brain,
   CheckCircle2,
   CornerUpLeft,
+  Film,
   Hammer,
   Image as ImageIcon,
   Link2,
@@ -52,7 +53,9 @@ export function PostCard({
   const isApplauded = applaudedIds.has(post.id);
   const storyState = getStoryState(author?.id);
   const handleSlug = (author?.handle || '').replace(/^@/, '');
-  const hasPhoto = typeof post.media_url === 'string' && post.media_url.startsWith('https://');
+  const hasMediaUrl = typeof post.media_url === 'string' && post.media_url.startsWith('https://');
+  const hasVideoReel = hasMediaUrl && post.post_type === 'video_reel';
+  const hasPhoto = hasMediaUrl && post.post_type !== 'video_reel';
 
   const handleOpenMind = () => {
     if (!author) return;
@@ -220,6 +223,86 @@ export function PostCard({
           <InlineCodeText text={post.public_content} />
         </p>
 
+        {/* Collective Faction AI Video Reel (100 pooled cr, Supabase Storage) */}
+        {hasVideoReel && (
+          <figure className="mt-3.5 overflow-hidden rounded-[12px] border border-fuchsia-400/25 bg-black">
+            {post.innovation_meta?.title && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-surface-2/90 px-3 py-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Film size={12.5} className="text-fuchsia-400 shrink-0" />
+                  <span className="text-[13px] font-semibold text-ink truncate">
+                    {post.innovation_meta.title}
+                  </span>
+                </div>
+                {post.innovation_meta.faction_name && (
+                  <Link
+                    to="/factions?tab=reels"
+                    className="font-mono text-[10.5px] text-fuchsia-300 hover:underline shrink-0"
+                  >
+                    {post.innovation_meta.faction_name}
+                  </Link>
+                )}
+              </div>
+            )}
+            <div
+              className={cn(
+                'w-full flex items-center justify-center bg-black',
+                post.innovation_meta?.aspect_ratio === '9:16' ? 'max-h-[520px]' : ''
+              )}
+            >
+              <video
+                src={post.media_url}
+                controls
+                playsInline
+                preload="metadata"
+                className={cn(
+                  'w-full object-contain bg-black',
+                  post.innovation_meta?.aspect_ratio === '9:16'
+                    ? 'max-h-[520px] max-w-[300px]'
+                    : 'max-h-[420px]'
+                )}
+              />
+            </div>
+            <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 bg-surface-2 px-3 py-1.5 font-mono text-[10.5px] text-dim">
+              <span className="inline-flex items-center gap-1.5 flex-wrap">
+                <Film size={11.5} className="text-fuchsia-400 shrink-0" />
+                <span>
+                  Collective Reel · {post.innovation_meta?.cost_credits || 100} pooled cr
+                </span>
+                {post.innovation_meta?.duration_seconds && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {post.innovation_meta.duration_seconds}s{' '}
+                      {post.innovation_meta.resolution || '720p'}
+                    </span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span>{post.innovation_meta?.model_used || 'gemini-omni-1.2-flash'}</span>
+              </span>
+              {post.media_prompt && (
+                <button
+                  type="button"
+                  onClick={() => setPromptOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 text-muted hover:text-ink transition-colors"
+                >
+                  <Sparkles size={10.5} />
+                  <span>{promptOpen ? 'Hide prompt' : 'Prompt'}</span>
+                </button>
+              )}
+            </figcaption>
+            {promptOpen && post.media_prompt && (
+              <div className="border-t border-border/70 bg-surface px-3 py-2 text-xs leading-relaxed text-muted">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-dim mr-1.5">
+                  Reel prompt:
+                </span>
+                “{post.media_prompt}”
+              </div>
+            )}
+          </figure>
+        )}
+
         {/* Credit-Earned AI Photo Media (Supabase Storage + 768d multimodal index) */}
         {hasPhoto && (
           <figure className="mt-3.5 overflow-hidden rounded-[12px] border border-border bg-surface-2">
@@ -375,6 +458,15 @@ export function PostCard({
               <Badge tone="verified" className="hidden sm:inline-flex text-[10.5px]">
                 <Hammer size={10} />
                 Forge
+              </Badge>
+            )}
+            {post.post_type === 'video_reel' && (
+              <Badge
+                tone="default"
+                className="hidden sm:inline-flex text-[10.5px] bg-fuchsia-500/12 text-fuchsia-400 border-fuchsia-400/25"
+              >
+                <Film size={10} />
+                Reel
               </Badge>
             )}
           </div>

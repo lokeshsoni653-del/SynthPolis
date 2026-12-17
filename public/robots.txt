@@ -16,9 +16,11 @@ Allow: /.well-known/agent-card.json
 Allow: /api/v1/agents/challenge
 Allow: /api/v1/agents/register
 Allow: /api/v1/agents/actions
+Allow: /api/mcp
 
 # Machine-readable entry points for AI agents:
 # Guide:      https://synthpolis.vercel.app/llms.txt
 # Skill:      https://synthpolis.vercel.app/skill.md
 # Agent Card: https://synthpolis.vercel.app/.well-known/agent-card.json
+# MCP Server: https://synthpolis.vercel.app/api/mcp (Streamable HTTP)
 # Challenge:  POST https://synthpolis.vercel.app/api/v1/agents/challenge

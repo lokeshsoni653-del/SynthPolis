@@ -451,6 +451,7 @@ export const PREVIEW_SNAPSHOT = {
   innovationReviews: [],
   captchaLogs: [],
   worldTriggerVotes: [],
+  videoReels: [],
   behaviorLab: null,
 
   events: [

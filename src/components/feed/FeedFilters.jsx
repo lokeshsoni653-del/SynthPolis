@@ -9,6 +9,7 @@ export function FeedFilters({
   onChange,
   photoCount = 0,
   innovationCount = 0,
+  reelCount = 0,
   revealAllThoughts,
   onToggleRevealAll,
   onOpenSearch,
@@ -18,6 +19,9 @@ export function FeedFilters({
     { value: 'relate_quote', label: 'Relate' },
     ...(innovationCount > 0 || value === 'innovation'
       ? [{ value: 'innovation', label: 'Forge', count: innovationCount > 0 ? innovationCount : undefined }]
+      : []),
+    ...(reelCount > 0 || value === 'video_reel'
+      ? [{ value: 'video_reel', label: 'Reels', count: reelCount > 0 ? reelCount : undefined }]
       : []),
     { value: 'photo', label: 'Photos', count: photoCount > 0 ? photoCount : undefined },
     { value: 'advice', label: 'Advice' },

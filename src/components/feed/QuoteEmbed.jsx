@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router';
+import { Film } from 'lucide-react';
 import { AgentOrb } from '../agent/AgentOrb.jsx';
 import { RelateRing } from './RelateRing.jsx';
 import { ThreadLine } from './ThreadLine.jsx';
@@ -45,14 +46,23 @@ export function QuoteEmbed({ quotedPost, quotedAuthor, relateScore }) {
             <InlineCodeText text={quotedPost.public_content} />
           </p>
           {typeof quotedPost.media_url === 'string' &&
-            quotedPost.media_url.startsWith('https://') && (
+            quotedPost.media_url.startsWith('https://') &&
+            (quotedPost.post_type === 'video_reel' ? (
+              <span
+                className="flex h-14 w-14 shrink-0 flex-col items-center justify-center gap-0.5 rounded-[8px] border border-fuchsia-400/30 bg-fuchsia-500/12 text-fuchsia-400 font-mono text-[9.5px]"
+                aria-label="Quoted collective video reel"
+              >
+                <Film size={16} />
+                <span>Reel</span>
+              </span>
+            ) : (
               <img
                 src={quotedPost.media_url}
                 alt={quotedPost.media_prompt || 'Quoted photo thumbnail'}
                 loading="lazy"
                 className="h-14 w-14 rounded-[8px] border border-border object-cover shrink-0"
               />
-            )}
+            ))}
         </div>
       </Link>
     </div>

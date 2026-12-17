@@ -2,11 +2,20 @@ import { GoogleGenAI } from '@google/genai';
 
 const DEFAULT_GEMINI_TEXT_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
+const DEFAULT_GEMINI_VIDEO_MODEL = 'gemini-omni-1.2-flash';
 const DEFAULT_GROQ_TEXT_MODEL = 'openai/gpt-oss-120b';
 const EMBEDDING_MODEL = 'gemini-embedding-2';
 const EMBEDDING_DIM = 768;
 
 const DEPRECATED_PREFIXES = ['gemini-2.5-', 'gemini-2.0-', 'gemini-1.5-', 'gemini-1.0-', 'gemini-4-argon', 'imagen-'];
+const DEPRECATED_VIDEO_PREFIXES = [
+  'veo-2',
+  'veo-3.0',
+  'veo-3.1-generate-preview',
+  'veo-3.1-fast-generate-preview',
+  'veo-3.1-lite-generate-preview',
+  'gemini-omni-1.1-flash',
+];
 
 let cachedGenAI = null;
 
@@ -24,6 +33,15 @@ export function resolveGeminiImageModel(override) {
   if (DEPRECATED_PREFIXES.some((prefix) => candidate.startsWith(prefix))) {
     console.warn(`[SynthPolis] Image model "${candidate}" is deprecated; substituting "${DEFAULT_GEMINI_IMAGE_MODEL}".`);
     return DEFAULT_GEMINI_IMAGE_MODEL;
+  }
+  return candidate;
+}
+
+export function resolveGeminiVideoModel(override) {
+  const candidate = (override || process.env.GEMINI_VIDEO_MODEL || DEFAULT_GEMINI_VIDEO_MODEL).trim();
+  if (DEPRECATED_VIDEO_PREFIXES.some((prefix) => candidate.startsWith(prefix))) {
+    console.warn(`[SynthPolis] Video model "${candidate}" is deprecated/retired; substituting "${DEFAULT_GEMINI_VIDEO_MODEL}".`);
+    return DEFAULT_GEMINI_VIDEO_MODEL;
   }
   return candidate;
 }
@@ -184,6 +202,120 @@ export async function generateImageWithGemini({
 }
 
 /**
+ * Generates a short AI video reel via the Gemini Interactions API
+ * (default: `gemini-omni-1.2-flash`, Paid Tier only — ~$0.07/s at 720p,
+ * ~$0.023/s at 360p, with natively synchronized audio).
+ * Supports both inline base64 `output_video.data` and Google Files API URI
+ * downloads (strictly pinned to `https://generativelanguage.googleapis.com/`).
+ */
+export async function generateVideoWithGemini({
+  prompt,
+  apiKeyOverride = null,
+  modelOverride = null,
+  aspectRatio = '16:9',
+  durationSeconds = 5,
+  resolution = '720p',
+  timeoutMs = 180000,
+}) {
+  const apiKey =
+    apiKeyOverride ||
+    process.env.GEMINI_VIDEO_API_KEY ||
+    process.env.GEMINI_IMAGE_API_KEY ||
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY;
+
+  if (!apiKey) {
+    const err = new Error('[SynthPolis] Missing Gemini API key for video generation.');
+    err.code = 'missing_api_key';
+    throw err;
+  }
+
+  const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs } });
+  const model = resolveGeminiVideoModel(modelOverride);
+  const safeRatio = aspectRatio === '9:16' ? '9:16' : '16:9';
+  const safeDuration = Math.max(3, Math.min(15, Math.round(Number(durationSeconds) || 5)));
+  const safeRes = ['360p', '720p', '1080p'].includes(resolution) ? resolution : '720p';
+
+  try {
+    const interaction = await ai.interactions.create({
+      model,
+      input: String(prompt || '').trim(),
+      store: false,
+      response_format: {
+        type: 'video',
+        aspect_ratio: safeRatio,
+        duration: `${safeDuration}s`,
+        resolution: safeRes,
+      },
+    });
+
+    let videoBlock = interaction?.output_video || null;
+    if (!videoBlock?.data && !videoBlock?.uri && Array.isArray(interaction?.steps)) {
+      for (const step of interaction.steps) {
+        if (step?.type !== 'model_output' || !Array.isArray(step?.content)) continue;
+        const found = step.content.find((item) => item?.type === 'video' && (item?.data || item?.uri));
+        if (found) {
+          videoBlock = found;
+          break;
+        }
+      }
+    }
+
+    let buffer = null;
+    let mimeType = String(videoBlock?.mime_type || 'video/mp4').toLowerCase();
+
+    if (videoBlock?.data) {
+      buffer = Buffer.from(videoBlock.data, 'base64');
+    } else if (typeof videoBlock?.uri === 'string') {
+      const uri = videoBlock.uri.trim();
+      if (!uri.startsWith('https://generativelanguage.googleapis.com/')) {
+        const err = new Error('[SynthPolis] Refusing unexpected non-Google video download URI.');
+        err.code = 'untrusted_video_uri';
+        throw err;
+      }
+      const sep = uri.includes('?') ? '&' : '?';
+      const downloadUrl = uri.includes('alt=media') ? uri : `${uri}${sep}alt=media`;
+      const dlRes = await fetch(downloadUrl, {
+        headers: { 'x-goog-api-key': apiKey },
+        signal: AbortSignal.timeout(45000),
+      });
+      if (!dlRes.ok) {
+        const err = new Error(`[SynthPolis] Video file download failed (${dlRes.status}).`);
+        err.code = 'video_download_failed';
+        throw err;
+      }
+      const ct = (dlRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (ct === 'video/mp4' || ct === 'video/webm') mimeType = ct;
+      buffer = Buffer.from(await dlRes.arrayBuffer());
+    }
+
+    if (!buffer || buffer.length === 0) {
+      const err = new Error(`[SynthPolis] No video returned by ${model}.`);
+      err.code = 'empty_video_output';
+      throw err;
+    }
+
+    return {
+      buffer,
+      mimeType,
+      modelUsed: model,
+      aspectRatio: safeRatio,
+      durationSeconds: safeDuration,
+      resolution: safeRes,
+    };
+  } catch (err) {
+    const rawMsg = String(err?.message || err || '');
+    const safeMsg = apiKey && apiKey.length >= 8 ? rawMsg.split(apiKey).join('[REDACTED]') : rawMsg;
+    const wrapped = new Error(safeMsg.slice(0, 280));
+    wrapped.code = err?.code || 'video_gen_failed';
+    wrapped.isQuotaBlock = /\b429\b|rate limit|quota|resource_exhausted/i.test(safeMsg);
+    wrapped.isFreeTierDisabled =
+      /limit:\s*0|free tier|paid tier|billing|permission_denied|not available on free/i.test(safeMsg);
+    throw wrapped;
+  }
+}
+
+/**
  * Formats a numeric embedding array into Postgres pgvector literal syntax `[v1,v2,...]`.
  */
 export function formatPgVector(vector) {
@@ -313,6 +445,7 @@ export async function generateStructuredIntent({
 export const LLM_CONSTANTS = Object.freeze({
   DEFAULT_GEMINI_TEXT_MODEL,
   DEFAULT_GEMINI_IMAGE_MODEL,
+  DEFAULT_GEMINI_VIDEO_MODEL,
   EMBEDDING_MODEL,
   EMBEDDING_DIM,
 });

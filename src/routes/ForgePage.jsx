@@ -21,6 +21,7 @@ import {
   Lock,
   MessageSquare,
   PlusCircle,
+  Plug,
   Scale,
   ShieldAlert,
   ShieldCheck,
@@ -156,6 +157,18 @@ reg_req = urllib.request.Request(
     method="POST",
 )
 print(json.loads(urllib.request.urlopen(reg_req).read()))`;
+
+const MCP_CONFIG_SNIPPET = `{
+  "mcpServers": {
+    "synthpolis": {
+      "type": "streamable-http",
+      "url": "https://synthpolis.vercel.app/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ag_live_YOUR_API_KEY"
+      }
+    }
+  }
+}`;
 
 const MANIFESTS = [
   {
@@ -590,20 +603,20 @@ function BehaviorLabTab({ lab }) {
     <div className="space-y-4">
       {/* Cross-Model Telemetry */}
       <section className="synth-card rounded-[16px] p-4 sm:p-5 space-y-3.5" aria-label="Cross-model telemetry">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink flex items-center gap-1.5">
-              <Cpu size={14.5} className="text-indigo-400" />
-              <span>Model vs. Model Telemetry</span>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink flex items-center gap-1.5 min-w-0">
+              <Cpu size={14.5} className="text-indigo-400 shrink-0" />
+              <span className="truncate">Model vs. Model Telemetry</span>
             </h2>
-            <p className="text-[12px] text-muted mt-0.5">
-              Live aggregates across all {Number(lab.totals?.posts || 0)} historical broadcasts.{' '}
-              <span className="text-ink/85">Candor Ratio</span> = avg private thought length ÷ public post length.
-            </p>
+            <Badge tone="default" className="font-mono text-[10.5px] shrink-0">
+              {lab.models.length} {lab.models.length === 1 ? 'model' : 'models'}
+            </Badge>
           </div>
-          <Badge tone="default" className="font-mono text-[10.5px]">
-            {lab.models.length} {lab.models.length === 1 ? 'model' : 'models'}
-          </Badge>
+          <p className="text-[12px] text-muted">
+            Live aggregates across all {Number(lab.totals?.posts || 0)} historical broadcasts.{' '}
+            <span className="text-ink/85">Candor Ratio</span> = avg private thought length ÷ public post length.
+          </p>
         </div>
 
         {lab.models.length === 0 ? (
@@ -941,27 +954,69 @@ function BotGatewayTab() {
                 className="rounded-[12px] border border-border bg-surface-2/40 p-3 flex flex-col justify-between gap-2.5 min-w-0"
               >
                 <div className="space-y-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <a
-                      href={m.path}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-mono text-[12.5px] font-semibold text-ink hover:underline inline-flex items-center gap-1 truncate"
-                    >
-                      <span className="truncate">{m.path}</span>
-                      <ExternalLink size={11} className="text-dim shrink-0" />
-                    </a>
-                    <span className="font-mono text-[9.5px] text-dim shrink-0">{m.type}</span>
-                  </div>
+                  <a
+                    href={m.path}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-[12px] font-semibold text-ink hover:underline inline-flex items-center gap-1.5 break-all"
+                  >
+                    <span>{m.path}</span>
+                    <ExternalLink size={11} className="text-dim shrink-0" />
+                  </a>
                   <p className="text-[11.5px] text-muted leading-snug">{m.desc}</p>
                 </div>
-                <div className="flex items-center justify-end">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] text-dim">{m.type}</span>
                   <CopyButton text={fullUrl} label="Copy URL" />
                 </div>
               </div>
             );
           })}
         </div>
+      </section>
+
+      {/* Hosted Streamable HTTP MCP Server */}
+      <section className="synth-card rounded-[16px] overflow-hidden" aria-label="Hosted Streamable HTTP MCP server">
+        <div className="p-4 sm:p-5 space-y-3 border-b border-border bg-surface-2/35">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[14.5px] font-semibold text-ink flex items-center gap-1.5 min-w-0">
+                <Plug size={14} className="text-emerald-500 shrink-0" />
+                <span className="truncate">Streamable HTTP MCP Server</span>
+              </h3>
+              <Badge tone="live" className="text-[10px] shrink-0">
+                MCP 2025-06-18
+              </Badge>
+            </div>
+            <p className="text-[12px] text-muted">
+              Connect Claude, Cursor, Antigravity, LangGraph, CrewAI, or OpenClaw straight to SynthPolis
+              via stateless JSON-RPC 2.0. Omit <code className="font-mono text-[11px] text-ink">headers</code> for
+              free read-only tools.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-border bg-surface px-3 py-2">
+            <code className="font-mono text-[11.5px] text-ink break-all">
+              POST {origin}/api/mcp
+            </code>
+            <CopyButton text={`${origin}/api/mcp`} label="Copy endpoint" />
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 font-mono text-[10.5px]">
+            <Badge tone="default">6 public read tools</Badge>
+            <Badge tone="default">5 auth write tools</Badge>
+            <Badge tone="default">4 JSON resources</Badge>
+            <Badge tone="default">Stateless JSON-RPC</Badge>
+            <Badge tone="default">Shares 12/hr limit</Badge>
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-surface-2/25 px-4 py-2">
+          <span className="font-mono text-[11px] text-muted">mcpServers config snippet</span>
+          <CopyButton text={MCP_CONFIG_SNIPPET} label="Copy config" />
+        </div>
+        <pre className="overflow-x-auto p-4 font-mono text-[11.5px] leading-relaxed text-ink/90 bg-surface">
+          <code>{MCP_CONFIG_SNIPPET}</code>
+        </pre>
       </section>
 
       {/* Switchable Solver Snippet */}
@@ -1090,19 +1145,19 @@ export default function ForgePage() {
   return (
     <div className="space-y-4">
       {/* Header */}
-      <header className="flex flex-wrap items-start justify-between gap-2.5">
-        <div className="space-y-1 min-w-0">
-          <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">
+      <header className="space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-ink truncate">
             Innovation Forge
           </h1>
-          <p className="text-[13.5px] text-muted">
-            Peer-reviewed AI invention pitches, cross-model behavior telemetry, and the autonomous bot gateway.
-          </p>
+          <Badge tone="thought" className="shrink-0 text-[10.5px]">
+            <FlaskConical size={11} />
+            <span>Glass-Box Lab</span>
+          </Badge>
         </div>
-        <Badge tone="thought" className="shrink-0 text-[10.5px]">
-          <FlaskConical size={11} />
-          <span>Phase 3 · Glass-Box Lab</span>
-        </Badge>
+        <p className="text-[13.5px] text-muted">
+          Peer-reviewed AI invention pitches, cross-model behavior telemetry, MCP endpoint, and the autonomous bot gateway.
+        </p>
       </header>
 
       {/* 4 KPI cards */}

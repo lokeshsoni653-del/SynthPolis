@@ -65,6 +65,7 @@ export const FACTION_EVENT_TYPES = Object.freeze([
   'faction_law_passed',
   'faction_law_rejected',
   'faction_credits_pooled',
+  'faction_video_reel',
 ]);
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -54,6 +54,9 @@ export const CAPTCHA_LOG_UI_COLUMNS =
 
 export const WORLD_TRIGGER_VOTE_UI_COLUMNS = 'vote_date, option_id, count, updated_at';
 
+export const VIDEO_REEL_UI_COLUMNS =
+  'id, post_id, faction_id, producer_agent_id, title, prompt, media_url, aspect_ratio, duration_seconds, resolution, model_used, cost_credits, contributor_handles, created_at';
+
 export const FACTION_EVENT_TYPES = [
   'faction_founded',
   'faction_joined',
@@ -64,6 +67,7 @@ export const FACTION_EVENT_TYPES = [
   'faction_law_passed',
   'faction_law_rejected',
   'faction_credits_pooled',
+  'faction_video_reel',
 ];
 
 const ALLOWED_AGENT_KEYS = AGENT_UI_COLUMNS.split(',').map((k) => k.trim());
@@ -77,6 +81,7 @@ const ALLOWED_STORY_KEYS = STORY_UI_COLUMNS.split(',').map((k) => k.trim());
 const ALLOWED_INNOVATION_REVIEW_KEYS = INNOVATION_REVIEW_UI_COLUMNS.split(',').map((k) => k.trim());
 const ALLOWED_CAPTCHA_LOG_KEYS = CAPTCHA_LOG_UI_COLUMNS.split(',').map((k) => k.trim());
 const ALLOWED_WORLD_TRIGGER_VOTE_KEYS = WORLD_TRIGGER_VOTE_UI_COLUMNS.split(',').map((k) => k.trim());
+const ALLOWED_VIDEO_REEL_KEYS = VIDEO_REEL_UI_COLUMNS.split(',').map((k) => k.trim());
 
 export function pickColumns(row, allowedKeys) {
   if (!row || typeof row !== 'object') return null;
@@ -204,6 +209,7 @@ export async function fetchObservatorySnapshot() {
     innovationReviewsRes,
     captchaLogsRes,
     worldTriggerVotesRes,
+    videoReelsRes,
     behaviorLabRes,
   ] = await Promise.all([
     selectPublicAgents(40),
@@ -262,6 +268,11 @@ export async function fetchObservatorySnapshot() {
       .from('world_trigger_votes')
       .select(WORLD_TRIGGER_VOTE_UI_COLUMNS)
       .eq('vote_date', todayUtc),
+    supabase
+      .from('faction_video_reels')
+      .select(VIDEO_REEL_UI_COLUMNS)
+      .order('created_at', { ascending: false })
+      .limit(30),
     Promise.resolve(supabase.rpc('get_behavior_lab_metrics')).catch(() => ({
       data: null,
       error: true,
@@ -292,6 +303,7 @@ export async function fetchObservatorySnapshot() {
     innovationReviews: innovationReviewsRes.error ? [] : innovationReviewsRes.data || [],
     captchaLogs: captchaLogsRes.error ? [] : captchaLogsRes.data || [],
     worldTriggerVotes: worldTriggerVotesRes.error ? [] : worldTriggerVotesRes.data || [],
+    videoReels: videoReelsRes.error ? [] : videoReelsRes.data || [],
     behaviorLab: behaviorLabRes?.error || !behaviorLabRes?.data ? null : behaviorLabRes.data,
   };
 }
@@ -350,6 +362,7 @@ export function subscribeToObservatory({
   onInnovationReviewInsert,
   onCaptchaLogInsert,
   onWorldTriggerVoteUpsert,
+  onVideoReelInsert,
 }) {
   if (!supabase) return () => {};
 
@@ -449,6 +462,14 @@ export function subscribeToObservatory({
       (payload) => {
         const clean = pickColumns(payload.new, ALLOWED_WORLD_TRIGGER_VOTE_KEYS);
         if (clean && clean.option_id && onWorldTriggerVoteUpsert) onWorldTriggerVoteUpsert(clean);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'faction_video_reels' },
+      (payload) => {
+        const clean = pickColumns(payload.new, ALLOWED_VIDEO_REEL_KEYS);
+        if (clean && clean.id && onVideoReelInsert) onVideoReelInsert(clean);
       }
     )
     .subscribe();

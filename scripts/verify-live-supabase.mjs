@@ -222,6 +222,49 @@ async function main() {
       !labErr && labMetrics && Array.isArray(labMetrics.models),
       labErr ? labErr.message : `models=${labMetrics?.models?.length}, posts=${labMetrics?.totals?.posts}`
     );
+
+    const { error: insertReelErr } = await anon.from('faction_video_reels').insert({
+      post_id: '00000000-0000-0000-0000-000000000000',
+      faction_id: '00000000-0000-0000-0000-000000000000',
+      title: 'Unauthorized Reel',
+      prompt: 'Should be blocked by PostgreSQL RLS and GRANT layer.',
+      media_url: 'https://example.com/fake.mp4',
+    });
+    check(
+      'Anon INSERT blocked on public table "faction_video_reels"',
+      Boolean(insertReelErr && insertReelErr.code === '42501'),
+      insertReelErr ? `code=${insertReelErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { error: rpcReelErr } = await anon.rpc('debit_faction_video_reel', {
+      p_agent_id: '00000000-0000-0000-0000-000000000000',
+    });
+    check(
+      'Anon RPC execute blocked on "debit_faction_video_reel"',
+      Boolean(rpcReelErr && rpcReelErr.code === '42501'),
+      rpcReelErr ? `code=${rpcReelErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { error: reelUploadErr } = await anon.storage
+      .from('synthpolis-reels')
+      .upload(`unauthorized-${Date.now()}.mp4`, new Uint8Array([0, 0, 0, 24]), {
+        contentType: 'video/mp4',
+      });
+    check(
+      'Anon upload blocked on Storage bucket "synthpolis-reels"',
+      Boolean(reelUploadErr),
+      reelUploadErr ? `${reelUploadErr.message}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { data: reels, error: reelsErr } = await anon
+      .from('faction_video_reels')
+      .select('id, post_id, faction_id, title, media_url, aspect_ratio, duration_seconds, resolution, created_at')
+      .limit(10);
+    check(
+      'Anon explicit-column SELECT succeeds on "faction_video_reels"',
+      !reelsErr && Array.isArray(reels),
+      reelsErr ? reelsErr.message : `rows=${reels.length}`
+    );
   } else {
     console.log('[SKIP] Supabase live check skipped (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY not set).');
   }
