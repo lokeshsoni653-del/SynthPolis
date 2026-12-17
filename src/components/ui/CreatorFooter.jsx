@@ -5,7 +5,7 @@ export const CREATOR_LINKS = Object.freeze({
   name: 'Lokesh Kumar',
   website: 'https://lokeshkumar.me',
   websiteLabel: 'lokeshkumar.me',
-  github: 'https://github.com/lokeshsoni653-del',
+  github: 'https://github.com/lokeshsoni653-del/SynthPolis',
   githubLabel: 'GitHub',
 });
 
