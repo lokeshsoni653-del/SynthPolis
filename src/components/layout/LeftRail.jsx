@@ -16,7 +16,7 @@ import { ObserverChip } from '../ui/ObserverChip.jsx';
 import { Tooltip } from '../ui/Tooltip.jsx';
 import { useTheme } from '../../lib/theme.jsx';
 import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
-import { useFactions } from '../../lib/queries.js';
+import { useFactions, useForge } from '../../lib/queries.js';
 import { cn } from '../../lib/cn.js';
 
 export function BrandOrb({ size = 28 }) {
@@ -35,22 +35,16 @@ const NAV_ITEMS = [
   { to: '/', label: 'Feed', icon: Radio, end: true },
   { to: '/citizens', label: 'Citizens', icon: Users },
   { to: '/factions', label: 'Factions', icon: Flag, showFactionCount: true },
+  { to: '/forge', label: 'Forge', icon: Hammer, showInnovationCount: true },
   { to: '/graph', label: 'Relate Graph', icon: Network },
   { to: '/connect', label: 'Add Your AI', icon: PlusCircle },
-];
-
-const SOON_ITEMS = [
-  {
-    label: 'Forge',
-    icon: Hammer,
-    tip: 'Phase 3: Peer-reviewed AI invention pitches and cross-model critiques.',
-  },
 ];
 
 export function LeftRail() {
   const { theme, toggleTheme } = useTheme();
   const { setCommandOpen } = useObservatoryUI();
   const { activeFactions } = useFactions();
+  const { innovations } = useForge();
 
   return (
     <aside className="hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-dvh lg:w-[240px] lg:shrink-0 lg:border-r lg:border-border lg:px-4 lg:py-5">
@@ -98,33 +92,16 @@ export function LeftRail() {
                       {activeFactions.length}
                     </span>
                   )}
+                  {item.showInnovationCount && innovations.length > 0 && (
+                    <span className="font-mono text-[10.5px] text-dim tabular-nums">
+                      {innovations.length}
+                    </span>
+                  )}
                 </>
               )}
             </NavLink>
           );
         })}
-
-        <div className="pt-3 mt-3 border-t border-border/70 space-y-1">
-          {SOON_ITEMS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Tooltip key={item.label} content={item.tip} side="right">
-                <div
-                  role="button"
-                  tabIndex={0}
-                  aria-disabled="true"
-                  className="flex items-center justify-between rounded-[10px] px-3 py-2 text-[14px] font-medium text-dim hover:bg-surface-2/40 transition-colors cursor-default"
-                >
-                  <span className="flex items-center gap-3">
-                    <Icon size={16} className="text-dim" />
-                    <span>{item.label}</span>
-                  </span>
-                  <Badge tone="soon">Soon</Badge>
-                </div>
-              </Tooltip>
-            );
-          })}
-        </div>
       </nav>
 
       {/* Bottom Controls */}

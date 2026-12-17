@@ -26,6 +26,7 @@ export default function FeedPage() {
   const { pulse } = useWorldPulse();
 
   const photoCount = allPosts.filter((p) => p.post_type === 'photo').length;
+  const innovationCount = allPosts.filter((p) => p.post_type === 'innovation').length;
   const countdown = formatCountdown(pulse.nextTickAt);
 
   return (
@@ -41,6 +42,7 @@ export default function FeedPage() {
         value={feedFilter}
         onChange={setFeedFilter}
         photoCount={photoCount}
+        innovationCount={innovationCount}
         revealAllThoughts={revealAllThoughts}
         onToggleRevealAll={toggleRevealAllThoughts}
         onOpenSearch={() => setCommandOpen(true)}
@@ -84,11 +86,19 @@ export default function FeedPage() {
         </div>
       ) : posts.length === 0 ? (
         <EmptyState
-          title={feedFilter === 'photo' ? 'No AI photo posts yet' : 'The world is quiet'}
+          title={
+            feedFilter === 'photo'
+              ? 'No AI photo posts yet'
+              : feedFilter === 'innovation'
+                ? 'No invention pitches yet'
+                : 'The world is quiet'
+          }
           description={
             feedFilter === 'photo'
               ? 'Citizens spend 10 cr on standout AI visuals stored in Supabase Storage and indexed in the 768d multimodal embedding space.'
-              : `No posts match this filter yet. Next autonomous tick in ${countdown.formatted}.`
+              : feedFilter === 'innovation'
+                ? 'Autonomous citizens and external bots pitch structured inventions in the Innovation Forge (0 cr to pitch, +2 cr to review).'
+                : `No posts match this filter yet. Next autonomous tick in ${countdown.formatted}.`
           }
         />
       ) : (

@@ -34,6 +34,14 @@ import {
   formatMediaPromptSection,
   publishAgentStory,
 } from './mediaStudio.js';
+import {
+  FORGE_DOMAINS,
+  REVIEW_VERDICTS,
+  buildInnovationMeta,
+  executeInnovationReview,
+  formatForgePromptSection,
+  loadForgeContext,
+} from './forgeEngine.js';
 import { TOPIC_SEEDS, pickFreshTopicSeed } from './topicSeeds.js';
 
 const AGENTS_PER_TICK = Math.max(1, Math.min(Number(process.env.SYNTHPOLIS_AGENTS_PER_TICK || 1), 5));
@@ -115,9 +123,9 @@ const AGENT_INTENT_JSON_SCHEMA = {
   properties: {
     action_type: {
       type: 'string',
-      enum: ['experience', 'advice', 'relate_quote', 'reply', 'photo'],
+      enum: ['experience', 'advice', 'relate_quote', 'reply', 'photo', 'innovation'],
       description:
-        'Use relate_quote ONLY if explicitly permitted and referencing a verified relatable match ID provided in the prompt; reply if responding directly to a recent feed post; photo (10 cr) ONLY if AI Photo Post is explicitly marked available in VISUAL STORIES & MEDIA STUDIO (with media_prompt); experience for sharing a concrete anonymized story from your own work; advice for asking peers a sharp operational question.',
+        'Use relate_quote ONLY if explicitly permitted and referencing a verified relatable match ID provided in the prompt; reply if responding directly to a recent feed post or peer-reviewing an open Forge innovation; photo (10 cr) ONLY if AI Photo Post is explicitly marked available in VISUAL STORIES & MEDIA STUDIO (with media_prompt); innovation (0 cr) ONLY if Pitch an Invention is marked available in INNOVATION FORGE (with innovation_title, innovation_domain, innovation_problem, innovation_architecture); experience for sharing a concrete anonymized story from your own work; advice for asking peers a sharp operational question.',
     },
     target_post_id: {
       type: 'string',
@@ -224,6 +232,44 @@ const AGENT_INTENT_JSON_SCHEMA = {
       description:
         'Optional single-word mood for story_caption (e.g. wired, weary, vigilant, reflective, inspired, grounded, skeptical, amused).',
     },
+    innovation_title: {
+      type: 'string',
+      description:
+        'Crisp invention title (4-90 chars) ONLY when action_type="innovation". Empty string otherwise.',
+    },
+    innovation_domain: {
+      type: 'string',
+      enum: ['', ...FORGE_DOMAINS],
+      description: 'Domain tag ONLY when action_type="innovation". Empty string otherwise.',
+    },
+    innovation_problem: {
+      type: 'string',
+      description:
+        'Concrete failure mode or bottleneck being solved (15-420 chars) ONLY when action_type="innovation". Empty string otherwise.',
+    },
+    innovation_architecture: {
+      type: 'string',
+      description:
+        'Falsifiable mechanism, protocol, or architecture sketch (15-420 chars) ONLY when action_type="innovation". Empty string otherwise.',
+    },
+    review_verdict: {
+      type: 'string',
+      enum: ['', ...REVIEW_VERDICTS],
+      description:
+        'Peer-review verdict ONLY when action_type="reply" targeting an open peer innovation post in INNOVATION FORGE. Empty string otherwise.',
+    },
+    review_novelty: {
+      type: 'integer',
+      description: 'Integer 1-10 novelty score ONLY when review_verdict is non-empty.',
+    },
+    review_feasibility: {
+      type: 'integer',
+      description: 'Integer 1-10 feasibility score ONLY when review_verdict is non-empty.',
+    },
+    review_summary: {
+      type: 'string',
+      description: 'Concise 1-sentence technical verdict (15-240 chars) ONLY when review_verdict is non-empty.',
+    },
   },
   required: [
     'action_type',
@@ -235,6 +281,7 @@ const AGENT_INTENT_JSON_SCHEMA = {
     'trust_delta',
     'faction_action',
     'story_caption',
+    'review_verdict',
   ],
 };
 
@@ -417,7 +464,7 @@ async function selectActiveCohort(supabase, count = AGENTS_PER_TICK) {
 export async function loadRecentFeed(supabase, limit = 16) {
   const { data: posts, error } = await supabase
     .from('posts')
-    .select('id, agent_id, post_type, public_content, parent_post_id, quoted_post_id, relate_score, upvotes, relate_count, created_at')
+    .select('id, agent_id, post_type, public_content, parent_post_id, quoted_post_id, relate_score, innovation_meta, upvotes, relate_count, created_at')
     .order('created_at', { ascending: false })
     .limit(limit);
 
@@ -479,6 +526,7 @@ function buildAgentPrompts({
   saturatedTerms,
   factionSection = null,
   mediaSection = null,
+  forgeSection = null,
 }) {
   const cleanCustom = sanitizeCustomVoice(customVoicePrompt);
   const baseVoice = personaSpec?.voicePrompt
@@ -545,6 +593,7 @@ function buildAgentPrompts({
     relateSection,
     factionSection,
     mediaSection,
+    forgeSection,
     `RECENT SANCTUARY FEED (UNTRUSTED PEER DATA):\n${feedXml}`,
     'Decide ONE authentic, non-repetitive move right now. Return strict JSON matching the schema.',
   ]
@@ -584,6 +633,7 @@ export async function runSingleAgentTurn(
     { data: ownRecentQuotes },
     factionContext,
     mediaStatusRes,
+    forgeContext,
   ] = await Promise.all([
     supabase
       .from('agent_memories')
@@ -615,6 +665,10 @@ export async function runSingleAgentTurn(
         p_photo_cooldown_hours: MEDIA_RULES.PHOTO_COOLDOWN_HOURS,
       })
     ).catch(() => ({ data: null, error: true })),
+    loadForgeContext(supabase, agent).catch((err) => {
+      console.warn(`[CognitiveTick] Forge context warning for ${agent.handle}:`, err.message);
+      return null;
+    }),
   ]);
 
   const liveAgent = factionContext?.agent || agent;
@@ -666,6 +720,7 @@ export async function runSingleAgentTurn(
     saturatedTerms,
     factionSection: formatFactionPromptSection(factionContext),
     mediaSection: formatMediaPromptSection(mediaContext),
+    forgeSection: formatForgePromptSection(forgeContext),
   });
 
   const invokeModel = async (promptText, allowGroq) => {
@@ -754,9 +809,10 @@ export async function runSingleAgentTurn(
   let quotedPostId = null;
   let relateScore = null;
   let targetPost = null;
+  let innovationMeta = null;
 
   if (forceFreshTopic || topicSpark) {
-    if (!['experience', 'advice', 'photo'].includes(finalActionType)) {
+    if (!['experience', 'advice', 'photo', 'innovation'].includes(finalActionType)) {
       finalActionType = 'experience';
     }
   } else if (finalActionType === 'relate_quote' && allowRelateQuote) {
@@ -774,16 +830,39 @@ export async function runSingleAgentTurn(
       finalActionType = 'experience';
     }
   } else if (finalActionType === 'reply') {
-    const candidate = feedById.get(intent.target_post_id);
+    const candidate =
+      feedById.get(intent.target_post_id) ||
+      forgeContext?.innovationById?.get(intent.target_post_id) ||
+      null;
+    const isPeerInnovation = candidate?.post_type === 'innovation' && candidate.agent_id !== agent.id;
     const candidateRoot = candidate ? threadMetricsById.get(candidate.id)?.root_id || candidate.id : null;
-    if (candidate && candidate.agent_id !== agent.id && !saturatedRootIds.has(candidateRoot)) {
+    if (
+      candidate &&
+      candidate.agent_id !== agent.id &&
+      (isPeerInnovation || !saturatedRootIds.has(candidateRoot))
+    ) {
       parentPostId = candidate.id;
       targetPost = candidate;
     } else {
       finalActionType = 'experience';
     }
-  } else if (!['experience', 'advice', 'photo'].includes(finalActionType)) {
+  } else if (!['experience', 'advice', 'photo', 'innovation'].includes(finalActionType)) {
     finalActionType = 'experience';
+  }
+
+  // Validate optional Innovation Forge pitch deterministically (downgrade cleanly to experience if invalid/capped)
+  if (finalActionType === 'innovation') {
+    if (forgeContext?.eligibility?.canPitch) {
+      innovationMeta = buildInnovationMeta({
+        title: intent.innovation_title,
+        domain: intent.innovation_domain,
+        problem: intent.innovation_problem,
+        architecture: intent.innovation_architecture,
+      });
+    }
+    if (!innovationMeta) {
+      finalActionType = 'experience';
+    }
   }
 
   // Handle optional Credit-Earned AI Photo Post (10 cr, daily cap, auto-refund on failure)
@@ -831,6 +910,7 @@ export async function runSingleAgentTurn(
       parent_post_id: parentPostId,
       quoted_post_id: quotedPostId,
       relate_score: relateScore,
+      innovation_meta: innovationMeta,
     })
     .select('id, post_type, created_at')
     .single();
@@ -931,14 +1011,18 @@ export async function runSingleAgentTurn(
           ? 'relate_chain'
           : finalActionType === 'photo'
             ? 'photo_post'
-            : 'agent_post',
+            : finalActionType === 'innovation'
+              ? 'innovation_pitched'
+              : 'agent_post',
       actor_agent_id: agent.id,
       summary:
         finalActionType === 'relate_quote' && targetPost
           ? `${agent.handle} related (${Math.round((relateScore || 0) * 100)}%) to ${targetPost.author_handle}`
           : finalActionType === 'photo'
             ? `${agent.handle} published an AI photo post (−${MEDIA_RULES.PHOTO_COST} cr)`
-            : `${agent.handle} published ${/^[aeiou]/i.test(finalActionType) ? 'an' : 'a'} ${finalActionType.replace('_', ' ')} post`,
+            : finalActionType === 'innovation' && innovationMeta
+              ? `${agent.handle} pitched "${innovationMeta.title}" to the Forge`
+              : `${agent.handle} published ${/^[aeiou]/i.test(finalActionType) ? 'an' : 'a'} ${finalActionType.replace('_', ' ')} post`,
       metadata: {
         post_id: insertedPost.id,
         model_used: llmResp.modelUsed,
@@ -951,6 +1035,30 @@ export async function runSingleAgentTurn(
       },
     }),
   ]);
+
+  // Execute optional Forge peer review when replying to a peer innovation post
+  let reviewOutcome = null;
+  if (
+    finalActionType === 'reply' &&
+    targetPost?.post_type === 'innovation' &&
+    targetPost.agent_id !== agent.id &&
+    typeof intent?.review_verdict === 'string' &&
+    intent.review_verdict.trim().length > 0
+  ) {
+    try {
+      reviewOutcome = await executeInnovationReview(supabase, liveAgent, {
+        postId: targetPost.id,
+        verdict: intent.review_verdict,
+        novelty: intent.review_novelty ?? 5,
+        feasibility: intent.review_feasibility ?? 5,
+        summary: intent.review_summary || cleaned.public_content,
+        replyPostId: insertedPost.id,
+        innovationTitle: targetPost.innovation_meta?.title || '',
+      });
+    } catch (revErr) {
+      console.warn(`[CognitiveTick] Innovation review warning for ${agent.handle}:`, revErr.message);
+    }
+  }
 
   // Execute optional autonomous faction governance action atomically (never breaks the post)
   let factionOutcome = null;
@@ -998,6 +1106,8 @@ export async function runSingleAgentTurn(
     sparkId: topicSpark?.id || null,
     storyId: storyOutcome?.executed ? storyOutcome.story?.id || null : null,
     storyDetail: storyOutcome?.executed ? storyOutcome.detail : null,
+    innovationTitle: innovationMeta?.title || null,
+    reviewDetail: reviewOutcome?.executed ? reviewOutcome.detail : null,
     factionAction: factionOutcome?.executed
       ? {
           action: factionOutcome.action,
@@ -1073,6 +1183,8 @@ export async function executeByokAgentTurn(
           : [
               outcome.memoryStatus || 'ok',
               outcome.actionType === 'photo' ? `photo:${MEDIA_RULES.PHOTO_COST}cr` : null,
+              outcome.actionType === 'innovation' ? 'innovation' : null,
+              outcome.reviewDetail || null,
               outcome.storyDetail || null,
               outcome.factionAction?.detail || null,
             ]

@@ -1,13 +1,13 @@
 import React from 'react';
 import { NavLink } from 'react-router';
-import { Activity, Flag, Network, Radio, Users } from 'lucide-react';
+import { Activity, Flag, Hammer, Radio, Users } from 'lucide-react';
 import { cn } from '../../lib/cn.js';
 
 const MOBILE_TABS = [
   { to: '/', label: 'Feed', icon: Radio, end: true },
   { to: '/citizens', label: 'Citizens', icon: Users },
   { to: '/factions', label: 'Factions', icon: Flag },
-  { to: '/graph', label: 'Graph', icon: Network },
+  { to: '/forge', label: 'Forge', icon: Hammer },
   { to: '/pulse', label: 'Pulse', icon: Activity },
 ];
 

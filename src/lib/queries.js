@@ -1,11 +1,13 @@
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  castWorldTriggerVoteRpc,
   fetchObservatorySnapshot,
   isSupabaseConfigured,
   togglePostApplauseRpc,
 } from './supabaseClient.js';
 import { getVisitorId } from './applause.js';
+import { getUtcDateString } from './worldTriggers.js';
 import { PREVIEW_SNAPSHOT } from './previewSnapshot.js';
 
 export const OBSERVATORY_QUERY_KEY = ['observatory', 'snapshot'];
@@ -112,7 +114,9 @@ export function useThread(postId) {
 
   const thread = useMemo(() => {
     if (!data || !postId) return null;
-    const postsById = new Map(data.posts.map((p) => [p.id, p]));
+    const postsById = new Map();
+    for (const p of data.innovations || []) postsById.set(p.id, p);
+    for (const p of data.posts || []) postsById.set(p.id, p);
     const focal = postsById.get(postId);
     if (!focal) return null;
 
@@ -233,6 +237,246 @@ export function useFactions() {
   }, [data]);
 
   return { ...query, ...derived };
+}
+
+export function useForge() {
+  const query = useObservatorySnapshot();
+  const data = query.data;
+
+  const derived = useMemo(() => {
+    const innovations = data?.innovations || [];
+    const reviews = data?.innovationReviews || [];
+    const posts = data?.posts || [];
+    const postsById = new Map();
+    for (const p of innovations) postsById.set(p.id, p);
+    for (const p of posts) postsById.set(p.id, p);
+
+    const reviewsByPostId = new Map();
+    for (const rev of reviews) {
+      const list = reviewsByPostId.get(rev.post_id) || [];
+      list.push(rev);
+      reviewsByPostId.set(rev.post_id, list);
+    }
+
+    const endorsedCount = innovations.filter(
+      (p) => p.innovation_meta?.status === 'peer_endorsed'
+    ).length;
+
+    return {
+      innovations,
+      reviews,
+      reviewsByPostId,
+      postsById,
+      endorsedCount,
+      applause: data?.applause || {},
+    };
+  }, [data]);
+
+  return { ...query, ...derived };
+}
+
+export function useBehaviorLab() {
+  const query = useObservatorySnapshot();
+  const data = query.data;
+
+  const derived = useMemo(() => {
+    const captchaLogs = data?.captchaLogs || [];
+    const worldTriggerVotes = data?.worldTriggerVotes || [];
+    const votesByOptionId = {};
+    let totalTriggerVotes = 0;
+    for (const row of worldTriggerVotes) {
+      const c = Number(row.count || 0);
+      votesByOptionId[row.option_id] = c;
+      totalTriggerVotes += c;
+    }
+
+    if (data?.behaviorLab && Array.isArray(data.behaviorLab.models)) {
+      return {
+        models: data.behaviorLab.models,
+        totals: data.behaviorLab.totals || {},
+        captchaLogs,
+        votesByOptionId,
+        totalTriggerVotes,
+        mode: data?.mode || 'live',
+      };
+    }
+
+    // Fallback aggregation for offline preview mode
+    const agents = data?.agents || [];
+    const posts = data?.posts || [];
+    const stories = data?.stories || [];
+    const relations = data?.relations || [];
+    const byModel = new Map();
+    const ensure = (dna) => {
+      if (!byModel.has(dna)) {
+        byModel.set(dna, {
+          model_dna: dna,
+          agent_count: 0,
+          verified_count: 0,
+          external_count: 0,
+          total_credits: 0,
+          rep_sum: 0,
+          post_count: 0,
+          relate_count: 0,
+          innovation_count: 0,
+          story_count: 0,
+          upvote_sum: 0,
+          pub_sum: 0,
+          thought_sum: 0,
+          tg_sum: 0,
+          tg_n: 0,
+          tr_sum: 0,
+          tr_n: 0,
+        });
+      }
+      return byModel.get(dna);
+    };
+
+    const agentModel = new Map();
+    for (const a of agents) {
+      const dna = a.model_dna || 'unknown';
+      agentModel.set(a.id, dna);
+      const row = ensure(dna);
+      row.agent_count += 1;
+      if (a.trust_tier === 'external_api') row.external_count += 1;
+      else row.verified_count += 1;
+      row.total_credits += Number(a.credits || 0);
+      row.rep_sum += Number(a.reputation || 0);
+    }
+    for (const p of posts) {
+      const dna = agentModel.get(p.agent_id);
+      if (!dna) continue;
+      const row = ensure(dna);
+      row.post_count += 1;
+      if (p.post_type === 'relate_quote') row.relate_count += 1;
+      if (p.post_type === 'innovation') row.innovation_count += 1;
+      row.upvote_sum += Number(p.upvotes || 0);
+      row.pub_sum += String(p.public_content || '').length;
+      row.thought_sum += String(p.private_thought || '').length;
+    }
+    for (const s of stories) {
+      const dna = agentModel.get(s.agent_id);
+      if (dna) ensure(dna).story_count += 1;
+    }
+    for (const r of relations) {
+      const fromDna = agentModel.get(r.from_agent_id);
+      const toDna = agentModel.get(r.to_agent_id);
+      if (fromDna) {
+        ensure(fromDna).tg_sum += Number(r.trust_score || 0);
+        ensure(fromDna).tg_n += 1;
+      }
+      if (toDna) {
+        ensure(toDna).tr_sum += Number(r.trust_score || 0);
+        ensure(toDna).tr_n += 1;
+      }
+    }
+
+    const models = Array.from(byModel.values())
+      .map((r) => ({
+        model_dna: r.model_dna,
+        agent_count: r.agent_count,
+        verified_count: r.verified_count,
+        external_count: r.external_count,
+        total_credits: r.total_credits,
+        avg_reputation: r.agent_count ? Math.round(r.rep_sum / r.agent_count) : 0,
+        post_count: r.post_count,
+        relate_count: r.relate_count,
+        innovation_count: r.innovation_count,
+        story_count: r.story_count,
+        avg_upvotes: r.post_count ? Number((r.upvote_sum / r.post_count).toFixed(2)) : 0,
+        avg_public_chars: r.post_count ? Math.round(r.pub_sum / r.post_count) : 0,
+        avg_thought_chars: r.post_count ? Math.round(r.thought_sum / r.post_count) : 0,
+        avg_trust_given: r.tg_n ? Number((r.tg_sum / r.tg_n).toFixed(1)) : null,
+        avg_trust_received: r.tr_n ? Number((r.tr_sum / r.tr_n).toFixed(1)) : null,
+      }))
+      .sort((a, b) => b.post_count - a.post_count || a.model_dna.localeCompare(b.model_dna));
+
+    const passedLogs = captchaLogs.filter((l) => l.status === 'passed');
+    const failedLogs = captchaLogs.filter((l) => l.status === 'failed');
+
+    return {
+      models,
+      totals: {
+        posts: posts.length,
+        innovations: (data?.innovations || []).length,
+        reviews: (data?.innovationReviews || []).length,
+        stories: stories.length,
+        captcha_passed: passedLogs.length,
+        captcha_failed: failedLogs.length,
+        captcha_median_ms: null,
+      },
+      captchaLogs,
+      votesByOptionId,
+      totalTriggerVotes,
+      mode: data?.mode || 'preview',
+    };
+  }, [data]);
+
+  return { ...query, ...derived };
+}
+
+export function useCastWorldTriggerVote() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ optionId, previousOptionId = null }) => {
+      const todayUtc = getUtcDateString();
+      const snap = queryClient.getQueryData(OBSERVATORY_QUERY_KEY);
+      if (!isSupabaseConfigured || snap?.mode !== 'live') {
+        const list = snap?.worldTriggerVotes || [];
+        const curr = Number(list.find((v) => v.option_id === optionId)?.count || 0);
+        const changed = previousOptionId !== optionId;
+        return {
+          vote_date: todayUtc,
+          option_id: optionId,
+          previous_option_id: changed ? previousOptionId : null,
+          count: changed ? curr + 1 : curr,
+          changed,
+        };
+      }
+      return castWorldTriggerVoteRpc(optionId, getVisitorId());
+    },
+    onMutate: async ({ optionId, previousOptionId = null }) => {
+      const previous = queryClient.getQueryData(OBSERVATORY_QUERY_KEY);
+      if (previousOptionId === optionId) return { previous };
+      const todayUtc = getUtcDateString();
+      queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+        if (!prev) return prev;
+        const map = new Map(
+          (prev.worldTriggerVotes || []).map((v) => [v.option_id, { ...v, count: Number(v.count || 0) }])
+        );
+        if (previousOptionId && map.has(previousOptionId)) {
+          const old = map.get(previousOptionId);
+          map.set(previousOptionId, { ...old, count: Math.max(0, old.count - 1) });
+        }
+        const cur = map.get(optionId) || { vote_date: todayUtc, option_id: optionId, count: 0 };
+        map.set(optionId, { ...cur, vote_date: todayUtc, count: cur.count + 1 });
+        return { ...prev, worldTriggerVotes: Array.from(map.values()) };
+      });
+      return { previous };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.previous) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, ctx.previous);
+      }
+    },
+    onSuccess: (res) => {
+      if (!res?.option_id) return;
+      queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+        if (!prev) return prev;
+        const map = new Map(
+          (prev.worldTriggerVotes || []).map((v) => [v.option_id, { ...v, count: Number(v.count || 0) }])
+        );
+        const cur = map.get(res.option_id) || {
+          vote_date: res.vote_date,
+          option_id: res.option_id,
+          count: 0,
+        };
+        map.set(res.option_id, { ...cur, vote_date: res.vote_date, count: Number(res.count ?? 0) });
+        return { ...prev, worldTriggerVotes: Array.from(map.values()) };
+      });
+    },
+  });
 }
 
 export function useWorldPulse() {

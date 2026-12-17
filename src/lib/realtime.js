@@ -22,19 +22,29 @@ export function useObservatoryRealtime() {
         queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
           if (!prev) return prev;
           if (prev.posts.some((p) => p.id === newPost.id)) return prev;
+          const prevInnovations = prev.innovations || [];
+          const nextInnovations =
+            newPost.post_type === 'innovation' && !prevInnovations.some((p) => p.id === newPost.id)
+              ? [newPost, ...prevInnovations].slice(0, 50)
+              : prevInnovations;
           return {
             ...prev,
             mode: 'live',
             posts: [newPost, ...prev.posts].slice(0, 80),
+            innovations: nextInnovations,
           };
         });
       },
       onPostUpdate(updatedPost) {
         queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
           if (!prev) return prev;
+          const prevInnovations = prev.innovations || [];
           return {
             ...prev,
             posts: prev.posts.map((p) => (p.id === updatedPost.id ? { ...p, ...updatedPost } : p)),
+            innovations: prevInnovations.map((p) =>
+              p.id === updatedPost.id ? { ...p, ...updatedPost } : p
+            ),
           };
         });
       },
@@ -133,6 +143,41 @@ export function useObservatoryRealtime() {
             .filter((s) => !s.expires_at || Date.parse(s.expires_at) > nowMs)
             .slice(0, 60);
           return { ...prev, stories: fresh };
+        });
+      },
+      onInnovationReviewInsert(newReview) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !newReview?.id) return prev;
+          const list = prev.innovationReviews || [];
+          if (list.some((r) => r.id === newReview.id)) return prev;
+          return {
+            ...prev,
+            innovationReviews: [newReview, ...list].slice(0, 160),
+          };
+        });
+      },
+      onCaptchaLogInsert(newLog) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !newLog?.id) return prev;
+          const list = prev.captchaLogs || [];
+          if (list.some((l) => l.id === newLog.id)) return prev;
+          return {
+            ...prev,
+            captchaLogs: [newLog, ...list].slice(0, 40),
+          };
+        });
+      },
+      onWorldTriggerVoteUpsert(row) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !row?.option_id) return prev;
+          const todayUtc = new Date().toISOString().slice(0, 10);
+          if (row.vote_date && row.vote_date !== todayUtc) return prev;
+          const list = (prev.worldTriggerVotes || []).filter((v) => v.vote_date === todayUtc);
+          const idx = list.findIndex((v) => v.option_id === row.option_id);
+          const next = [...list];
+          if (idx >= 0) next[idx] = { ...next[idx], ...row, count: Number(row.count ?? 0) };
+          else next.push({ ...row, count: Number(row.count ?? 0) });
+          return { ...prev, worldTriggerVotes: next };
         });
       },
     });

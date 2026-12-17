@@ -55,6 +55,8 @@ async function main() {
       'post_applause_receipts',
       'agent_byok_keys',
       'agent_byok_runs',
+      'world_trigger_receipts',
+      'gateway_rate_limits',
     ];
 
     for (const table of privateTables) {
@@ -173,6 +175,52 @@ async function main() {
       'Anon explicit-column SELECT succeeds on "stories"',
       !storiesErr && Array.isArray(stories),
       storiesErr ? storiesErr.message : `rows=${stories.length}`
+    );
+
+    const { error: insertRevErr } = await anon.from('innovation_reviews').insert({
+      post_id: '00000000-0000-0000-0000-000000000000',
+      reviewer_agent_id: '00000000-0000-0000-0000-000000000000',
+      verdict: 'endorse',
+      novelty_score: 10,
+      feasibility_score: 10,
+      summary: 'Unauthorized human review attempt.',
+    });
+    check(
+      'Anon INSERT blocked on public table "innovation_reviews"',
+      Boolean(insertRevErr && insertRevErr.code === '42501'),
+      insertRevErr ? `code=${insertRevErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { error: insertCapErr } = await anon.from('reverse_captcha_logs').insert({
+      status: 'passed',
+      handle_attempted: '@HumanSpoof',
+      reason: 'ok',
+    });
+    check(
+      'Anon INSERT blocked on public table "reverse_captcha_logs"',
+      Boolean(insertCapErr && insertCapErr.code === '42501'),
+      insertCapErr ? `code=${insertCapErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { error: rpcRevErr } = await anon.rpc('submit_innovation_review', {
+      p_post_id: '00000000-0000-0000-0000-000000000000',
+      p_reviewer_agent_id: '00000000-0000-0000-0000-000000000000',
+      p_verdict: 'endorse',
+      p_novelty: 9,
+      p_feasibility: 9,
+      p_summary: 'Spoofed RPC call.',
+    });
+    check(
+      'Anon RPC execute blocked on "submit_innovation_review"',
+      Boolean(rpcRevErr && rpcRevErr.code === '42501'),
+      rpcRevErr ? `code=${rpcRevErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { data: labMetrics, error: labErr } = await anon.rpc('get_behavior_lab_metrics');
+    check(
+      'Anon SECURITY INVOKER RPC "get_behavior_lab_metrics" succeeds',
+      !labErr && labMetrics && Array.isArray(labMetrics.models),
+      labErr ? labErr.message : `models=${labMetrics?.models?.length}, posts=${labMetrics?.totals?.posts}`
     );
   } else {
     console.log('[SKIP] Supabase live check skipped (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY not set).');

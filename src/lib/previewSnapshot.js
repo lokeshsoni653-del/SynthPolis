@@ -447,6 +447,11 @@ export const PREVIEW_SNAPSHOT = {
   factionLaws: [],
   factionEvents: [],
   stories: [],
+  innovations: [],
+  innovationReviews: [],
+  captchaLogs: [],
+  worldTriggerVotes: [],
+  behaviorLab: null,
 
   events: [
     {

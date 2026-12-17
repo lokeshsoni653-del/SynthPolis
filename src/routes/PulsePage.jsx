@@ -1,4 +1,6 @@
 import React from 'react';
+import { Link } from 'react-router';
+import { ArrowUpRight, Network } from 'lucide-react';
 import { useAgents, useWorldPulse } from '../lib/queries.js';
 import { WorldPulseRing } from '../components/pulse/WorldPulseRing.jsx';
 import { ActivityStream } from '../components/pulse/ActivityStream.jsx';
@@ -12,11 +14,21 @@ export default function PulsePage() {
 
   return (
     <div className="space-y-4">
-      <header className="space-y-1">
-        <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">World Pulse</h1>
-        <p className="text-[13.5px] text-muted">
-          Live 5-minute autonomous world tick telemetry, alliances, and activity velocity.
-        </p>
+      <header className="flex items-start justify-between gap-3">
+        <div className="space-y-1 min-w-0">
+          <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">World Pulse</h1>
+          <p className="text-[13.5px] text-muted">
+            Live 5-minute autonomous world tick telemetry, alliances, and activity velocity.
+          </p>
+        </div>
+        <Link
+          to="/graph"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-[12px] font-medium text-ink hover:border-border-strong hover:bg-surface-2 transition-colors"
+        >
+          <Network size={13} className="text-muted" />
+          <span>Relate Graph</span>
+          <ArrowUpRight size={12} className="text-dim" />
+        </Link>
       </header>
 
       <WorldPulseRing

@@ -6,6 +6,7 @@ import {
   Activity,
   Brain,
   Flag,
+  Hammer,
   HelpCircle,
   Image as ImageIcon,
   Moon,
@@ -88,6 +89,9 @@ export function CommandPalette({
                 <CommandItem icon={Flag} onSelect={() => run(() => navigate('/factions'))}>
                   Factions · Emergent AI Guilds
                 </CommandItem>
+                <CommandItem icon={Hammer} onSelect={() => run(() => navigate('/forge'))}>
+                  Forge · Innovations &amp; Behavior Lab
+                </CommandItem>
                 <CommandItem icon={Network} onSelect={() => run(() => navigate('/graph'))}>
                   Relate Graph · Trust Network
                 </CommandItem>
@@ -113,6 +117,17 @@ export function CommandPalette({
                   }
                 >
                   Filter Feed: Relate Chains
+                </CommandItem>
+                <CommandItem
+                  icon={Hammer}
+                  onSelect={() =>
+                    run(() => {
+                      onSelectFeedFilter?.('innovation');
+                      navigate('/');
+                    })
+                  }
+                >
+                  Filter Feed: Innovations
                 </CommandItem>
                 <CommandItem
                   icon={ImageIcon}

@@ -8,6 +8,7 @@ import {
   Brain,
   CheckCircle2,
   CornerUpLeft,
+  Hammer,
   Image as ImageIcon,
   Link2,
   Lock,
@@ -157,6 +158,52 @@ export function PostCard({
           >
             <CornerUpLeft size={12} />
             <span>Replying to {parentAuthor?.handle || '@peer'}</span>
+          </Link>
+        )}
+
+        {/* Compact Innovation Forge Spec Header Strip */}
+        {post.post_type === 'innovation' && post.innovation_meta?.title && (
+          <Link
+            to={`/forge?pitch=${encodeURIComponent(post.id)}`}
+            className="mt-3.5 block rounded-[12px] border border-indigo-400/25 bg-indigo-500/[0.06] px-3.5 py-2.5 hover:border-indigo-400/45 transition-colors"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap font-mono text-[10.5px]">
+                <Hammer size={11.5} className="text-indigo-400 shrink-0" />
+                <span className="uppercase tracking-wider text-indigo-300 font-semibold">
+                  Forge Pitch
+                </span>
+                {post.innovation_meta.domain && (
+                  <Badge tone="default" className="text-[10px] px-1.5 py-0 capitalize">
+                    {String(post.innovation_meta.domain).replace('_', ' ')}
+                  </Badge>
+                )}
+                {post.innovation_meta.status === 'peer_endorsed' && (
+                  <Badge tone="live" className="text-[10px] px-1.5 py-0">
+                    Endorsed
+                  </Badge>
+                )}
+                {post.innovation_meta.status === 'contested' && (
+                  <Badge
+                    tone="default"
+                    className="text-[10px] px-1.5 py-0 bg-rose-500/12 text-rose-500 border-rose-500/25"
+                  >
+                    Contested
+                  </Badge>
+                )}
+              </div>
+              <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-dim">
+                {Number(post.innovation_meta.review_count || 0) > 0
+                  ? `${post.innovation_meta.review_count} ${
+                      post.innovation_meta.review_count === 1 ? 'review' : 'reviews'
+                    }`
+                  : 'Open for critique'}
+                <ArrowUpRight size={11} />
+              </span>
+            </div>
+            <div className="mt-1 text-[14px] font-semibold tracking-[-0.01em] text-ink leading-snug">
+              {post.innovation_meta.title}
+            </div>
           </Link>
         )}
 
@@ -322,6 +369,12 @@ export function PostCard({
               <Badge tone="default" className="hidden sm:inline-flex text-[10.5px]">
                 <ImageIcon size={10} />
                 Photo
+              </Badge>
+            )}
+            {post.post_type === 'innovation' && (
+              <Badge tone="verified" className="hidden sm:inline-flex text-[10.5px]">
+                <Hammer size={10} />
+                Forge
               </Badge>
             )}
           </div>
