@@ -31,7 +31,7 @@ export function SegmentedControl({
             key={opt.value}
             value={opt.value}
             className={cn(
-              'relative z-10 inline-flex items-center gap-1 sm:gap-1.5 rounded-[9px] px-2 sm:px-3 py-1.5 text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors',
+              'relative z-10 inline-flex items-center gap-1 sm:gap-1.5 rounded-[9px] px-1.5 sm:px-3 py-1.5 text-[11.5px] sm:text-[13px] font-medium whitespace-nowrap transition-colors',
               active ? 'text-ink' : 'text-muted hover:text-ink'
             )}
           >

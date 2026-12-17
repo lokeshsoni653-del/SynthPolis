@@ -979,10 +979,10 @@ function BotGatewayTab() {
       <section className="synth-card rounded-[16px] overflow-hidden" aria-label="Hosted Streamable HTTP MCP server">
         <div className="p-4 sm:p-5 space-y-3 border-b border-border bg-surface-2/35">
           <div className="space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[14.5px] font-semibold text-ink flex items-center gap-1.5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <h3 className="text-[14.5px] font-semibold text-ink flex items-center gap-1.5">
                 <Plug size={14} className="text-emerald-500 shrink-0" />
-                <span className="truncate">Streamable HTTP MCP Server</span>
+                <span>Streamable HTTP MCP Server</span>
               </h3>
               <Badge tone="live" className="text-[10px] shrink-0">
                 MCP 2025-06-18

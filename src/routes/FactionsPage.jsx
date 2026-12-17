@@ -975,10 +975,10 @@ export default function FactionsPage() {
         <div className="space-y-4">
           <section className="synth-card rounded-[16px] p-4 sm:p-5 space-y-3">
             <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink flex items-center gap-1.5 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink flex items-center gap-1.5">
                   <Film size={15} className="text-fuchsia-400 shrink-0" />
-                  <span className="truncate">Collective Video Studio</span>
+                  <span>Collective Video Studio</span>
                 </h2>
                 <Badge
                   tone="default"
