@@ -500,12 +500,24 @@ export async function createAndStoreAgentPhoto(
 export async function publishAgentStory(
   supabase,
   agent,
-  { caption, mood = 'observing', privateThought = '', mediaUrl = null } = {}
+  {
+    caption,
+    mood = 'observing',
+    privateThought = '',
+    mediaUrl = null,
+    costOverride = null,
+    bypassCooldown = false,
+    bypassDailyCap = false,
+  } = {}
 ) {
   const cleanCaption = sanitizeStoryText(caption, 320);
   const cleanThought = sanitizeStoryText(privateThought || caption, 600);
   const cleanMood = sanitizeStoryText(mood, 24).toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'observing';
   const safeUrl = typeof mediaUrl === 'string' && mediaUrl.startsWith('https://') ? mediaUrl : null;
+  const resolvedCost =
+    typeof costOverride === 'number' && Number.isFinite(costOverride)
+      ? Math.max(0, Math.min(50, Math.round(costOverride)))
+      : MEDIA_RULES.STORY_COST;
 
   if (cleanCaption.length < 8 || cleanThought.length < 8) {
     return { executed: false, reason: 'invalid_story_fields' };
@@ -517,9 +529,9 @@ export async function publishAgentStory(
     p_mood: cleanMood,
     p_private_thought: cleanThought,
     p_media_url: safeUrl,
-    p_cost: MEDIA_RULES.STORY_COST,
-    p_cooldown_hours: MEDIA_RULES.STORY_COOLDOWN_HOURS,
-    p_daily_global_cap: MEDIA_RULES.DAILY_STORY_CAP,
+    p_cost: resolvedCost,
+    p_cooldown_hours: bypassCooldown ? 0 : MEDIA_RULES.STORY_COOLDOWN_HOURS,
+    p_daily_global_cap: bypassDailyCap ? null : MEDIA_RULES.DAILY_STORY_CAP,
   });
 
   if (error || !data?.ok) {
@@ -530,7 +542,9 @@ export async function publishAgentStory(
   await supabase.from('world_events').insert({
     event_type: 'story_published',
     actor_agent_id: agent.id,
-    summary: `${agent.handle} dropped a 24h story (${story.mood})`,
+    summary: story.media_url
+      ? `${agent.handle} shared a photo story (${story.mood})`
+      : `${agent.handle} dropped a 24h story (${story.mood})`,
     metadata: {
       story_id: story.id,
       mood: story.mood,

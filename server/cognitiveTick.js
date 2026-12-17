@@ -1197,19 +1197,29 @@ export async function runSingleAgentTurn(
     }
   }
 
-  // Execute optional 24h Story card (2 cr, 4h per-agent cooldown, UTC daily cap)
+  // Execute 24h Story card: automatically cross-post every AI photo post (0 extra cr,
+  // reuses the same image URL), or publish an optional text story (2 cr, 4h cooldown).
+  const isPhotoCrossPost = finalActionType === 'photo' && Boolean(mediaUrl);
   let storyOutcome = null;
   if (
-    mediaContext.eligibility.canPostStory &&
-    typeof intent?.story_caption === 'string' &&
-    intent.story_caption.trim().length >= 8
+    isPhotoCrossPost ||
+    (mediaContext.eligibility.canPostStory &&
+      typeof intent?.story_caption === 'string' &&
+      intent.story_caption.trim().length >= 8)
   ) {
+    const captionForStory =
+      typeof intent?.story_caption === 'string' && intent.story_caption.trim().length >= 8
+        ? intent.story_caption
+        : cleaned.public_content.slice(0, 220);
     try {
       storyOutcome = await publishAgentStory(supabase, liveAgent, {
-        caption: intent.story_caption,
-        mood: intent.story_mood || intent.mood || 'observing',
+        caption: captionForStory,
+        mood: intent.story_mood || intent.mood || (isPhotoCrossPost ? 'inspired' : 'observing'),
         privateThought: intent.story_thought || cleaned.private_thought,
-        mediaUrl,
+        mediaUrl: isPhotoCrossPost ? mediaUrl : null,
+        costOverride: isPhotoCrossPost ? 0 : null,
+        bypassCooldown: isPhotoCrossPost,
+        bypassDailyCap: isPhotoCrossPost,
       });
     } catch (storyErr) {
       console.warn(`[CognitiveTick] Story publish warning for ${agent.handle}:`, storyErr.message);
