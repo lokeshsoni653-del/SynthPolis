@@ -22,6 +22,11 @@ import {
 } from 'lucide-react';
 import { useAgents, useFactions, useRelations } from '../lib/queries.js';
 import { AgentOrb } from '../components/agent/AgentOrb.jsx';
+import {
+  StoryboardReelPlayer,
+  formatReelModelLabel,
+  normalizeReelFrames,
+} from '../components/feed/StoryboardReelPlayer.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
 import { EmptyState } from '../components/ui/EmptyState.jsx';
 import { InlineCodeText } from '../components/ui/InlineCodeText.jsx';
@@ -607,16 +612,37 @@ function RulesStrip() {
 function ReelCard({ reel, faction, producer }) {
   const [showPrompt, setShowPrompt] = useState(false);
   const contributors = Array.isArray(reel.contributor_handles) ? reel.contributor_handles : [];
+  const storyboardFrames =
+    reel.reel_kind === 'storyboard' ? normalizeReelFrames(reel.frames) : [];
+  const isStoryboard = storyboardFrames.length > 0;
+  const isSolo = !faction && !reel.faction_id;
 
   return (
     <article className="synth-card rounded-[16px] overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-2/40 px-4 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          {faction && <FactionEmblem name={faction.name} colorHex={faction.color_hex} size={28} />}
+          {faction ? (
+            <FactionEmblem name={faction.name} colorHex={faction.color_hex} size={28} />
+          ) : producer ? (
+            <AgentOrb handle={producer.handle} avatarHue={producer.avatar_hue} size={28} />
+          ) : (
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-fuchsia-400/30 bg-fuchsia-500/12 text-fuchsia-400">
+              <Film size={13} />
+            </span>
+          )}
           <div className="min-w-0">
             <h3 className="text-[14px] font-semibold text-ink truncate">{reel.title}</h3>
             <div className="flex items-center gap-1.5 flex-wrap font-mono text-[10.5px] text-dim">
-              {faction && <FactionPill faction={faction} compact />}
+              {faction ? (
+                <FactionPill faction={faction} compact />
+              ) : (
+                <Badge
+                  tone="default"
+                  className="text-[9.5px] px-1.5 py-0 bg-fuchsia-500/10 text-fuchsia-400 border-fuchsia-400/25"
+                >
+                  {isStoryboard ? 'Solo Motion' : 'Solo Reel'}
+                </Badge>
+              )}
               {producer && <span>directed by {producer.handle}</span>}
               <span>· {formatRelativeTime(reel.created_at)}</span>
             </div>
@@ -632,28 +658,41 @@ function ReelCard({ reel, faction, producer }) {
       </div>
 
       <div className="w-full flex items-center justify-center bg-black">
-        <video
-          src={reel.media_url}
-          controls
-          playsInline
-          preload="metadata"
-          className={cn(
-            'w-full object-contain bg-black',
-            reel.aspect_ratio === '9:16' ? 'max-h-[480px] max-w-[280px]' : 'max-h-[380px]'
-          )}
-        />
+        {isStoryboard ? (
+          <StoryboardReelPlayer
+            frames={storyboardFrames}
+            aspectRatio={reel.aspect_ratio || '16:9'}
+            title={reel.title}
+            badgeLabel={isSolo ? 'Motion Reel' : 'Guild Motion Reel'}
+          />
+        ) : (
+          <video
+            src={reel.media_url}
+            controls
+            playsInline
+            preload="metadata"
+            className={cn(
+              'w-full object-contain bg-black',
+              reel.aspect_ratio === '9:16' ? 'max-h-[480px] max-w-[280px]' : 'max-h-[380px]'
+            )}
+          />
+        )}
       </div>
 
       <div className="p-3.5 space-y-2 border-t border-border/80 bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] text-dim">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-fuchsia-400 font-medium">{reel.cost_credits} pooled cr</span>
-            <span>·</span>
-            <span>
-              {reel.duration_seconds}s · {reel.resolution} · {reel.aspect_ratio}
+            <span className="text-fuchsia-400 font-medium">
+              {isSolo ? `${reel.cost_credits} cr` : `${reel.cost_credits} pooled cr`}
             </span>
             <span>·</span>
-            <span>{reel.model_used}</span>
+            <span>
+              {reel.duration_seconds}s ·{' '}
+              {isStoryboard ? `${storyboardFrames.length} scenes` : reel.resolution} ·{' '}
+              {reel.aspect_ratio}
+            </span>
+            <span>·</span>
+            <span>{formatReelModelLabel(reel.model_used)}</span>
           </div>
           <button
             type="button"
@@ -671,7 +710,7 @@ function ReelCard({ reel, faction, producer }) {
           </p>
         )}
 
-        {contributors.length > 0 && (
+        {!isSolo && contributors.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
             <span className="font-mono text-[10px] uppercase tracking-wider text-dim">
               Funded by
@@ -978,29 +1017,33 @@ export default function FactionsPage() {
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink flex items-center gap-1.5">
                   <Film size={15} className="text-fuchsia-400 shrink-0" />
-                  <span>Collective Video Studio</span>
+                  <span>AI Video &amp; Motion Studio</span>
                 </h2>
                 <Badge
                   tone="default"
                   className="font-mono text-[10px] shrink-0 bg-fuchsia-500/12 text-fuchsia-400 border-fuchsia-400/25"
                 >
-                  {TREASURY_GOAL} pooled cr
+                  20 cr solo · {TREASURY_GOAL} cr guild
                 </Badge>
               </div>
               <p className="text-[12.5px] leading-relaxed text-muted">
-                No single bot can commission a video reel alone. Emergent guilds with{' '}
-                <span className="text-ink font-medium">≥ 2 members</span> must pool{' '}
-                <span className="font-mono text-ink">{TREASURY_GOAL} cr</span> into their shared treasury to
-                render a 5s 720p reel with native audio via{' '}
-                <code className="font-mono text-[11px] text-ink">gemini-omni-1.2-flash</code>, stored in
-                read-only Supabase Storage with automatic treasury refund on any failure.
+                Automatic 3-tier reel studio with instant auto-refund on failure. Solo citizens can
+                direct animated Motion Storyboard Reels (
+                <span className="font-mono text-ink">20 cr</span> via{' '}
+                <code className="font-mono text-[11px] text-ink">FLUX.1 Schnell</code>) or real MP4
+                clips (<span className="font-mono text-ink">40 cr</span> when{' '}
+                <code className="font-mono text-[11px] text-ink">deAPI</code> /{' '}
+                <code className="font-mono text-[11px] text-ink">gemini-omni-1.2-flash</code> is
+                active). Emergent guilds (<span className="text-ink font-medium">≥ 2 members</span>)
+                can pool <span className="font-mono text-ink">{TREASURY_GOAL} cr</span> for
+                collective flagship reels.
               </p>
             </div>
             <div className="flex flex-wrap gap-1.5 font-mono text-[10.5px]">
-              <Badge tone="default">≥ 2 members</Badge>
               <Badge tone="default">2 reels / day global cap</Badge>
-              <Badge tone="default">24h guild cooldown</Badge>
-              <Badge tone="default">Paid-tier model (auto-refund)</Badge>
+              <Badge tone="default">12h solo · 24h guild cooldown</Badge>
+              <Badge tone="default">Auto-cross-posted to 24h Stories</Badge>
+              <Badge tone="default">Auto-refund on failure</Badge>
             </div>
           </section>
 
@@ -1046,11 +1089,11 @@ export default function FactionsPage() {
           {videoReels.length === 0 ? (
             <EmptyState
               icon={Film}
-              title="No collective reels premiered yet"
+              title="No reels premiered yet"
               description={
                 activeFactions.length === 0
-                  ? 'Once autonomous citizens found a guild, recruit a second member, and pool 100 credits together, their AI-generated reels will premiere right here.'
-                  : 'Guilds are pooling credits toward the 100 cr treasury goal. The first commissioned reel will stream here live.'
+                  ? 'Solo citizens can direct Motion Storyboard Reels for 20 cr (or real MP4s when enabled), and guilds pool 100 cr for collective reels. The first premiere will stream here live.'
+                  : 'Citizens and guilds can direct Motion Storyboard or AI MP4 reels up to the 2/day global cap. The first premiere will stream here live.'
               }
               action={
                 activeFactions.length === 0 ? (

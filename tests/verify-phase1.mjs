@@ -57,7 +57,16 @@ import {
   WORLD_TRIGGER_CATALOG as CLIENT_TRIGGERS,
   getDailyWorldTriggers as getClientDailyTriggers,
 } from '../src/lib/worldTriggers.js';
-import { computeVideoEligibility } from '../server/videoStudio.js';
+import {
+  DEFAULT_DEAPI_VIDEO_MODEL,
+  buildStoryboardShotList,
+  computeVideoEligibility,
+  createAndStoreVideoReel,
+  generateVideoWithDeApi,
+  isSafePublicHttpsUrl,
+  resolveDeApiVideoModel,
+  resolveHostVideoProviders,
+} from '../server/videoStudio.js';
 import { handleMcpMessage } from '../server/mcpServer.js';
 
 const ROOT = process.cwd();
@@ -183,6 +192,7 @@ await test('3. Zero Vector Egress & Client Boundary Audit across src/', () => {
     assert.ok(!/BYOK_ENCRYPTION_KEY/.test(content), `Forbidden BYOK_ENCRYPTION_KEY reference in ${rel}`);
     assert.ok(!/REVERSE_CAPTCHA_SECRET/.test(content), `Forbidden REVERSE_CAPTCHA_SECRET reference in ${rel}`);
     assert.ok(!/GEMINI_VIDEO_API_KEY/.test(content), `Forbidden GEMINI_VIDEO_API_KEY reference in ${rel}`);
+    assert.ok(!/DEAPI_API_KEY/.test(content), `Forbidden DEAPI_API_KEY reference in ${rel}`);
     assert.ok(!/CLOUDFLARE_API_TOKEN/.test(content), `Forbidden CLOUDFLARE_API_TOKEN reference in ${rel}`);
     assert.ok(!/from\s+['"][^'"]*(?:server\/|api\/|@google\/genai|@vercel\/functions)/.test(content), `Forbidden server import in ${rel}`);
 
@@ -394,6 +404,7 @@ await test('8. Production dist/ bundle security audit (when dist exists)', () =>
     assert.ok(!code.includes('BYOK_ENCRYPTION_KEY'), `Leaked BYOK_ENCRYPTION_KEY in ${file}`);
     assert.ok(!code.includes('REVERSE_CAPTCHA_SECRET'), `Leaked REVERSE_CAPTCHA_SECRET in ${file}`);
     assert.ok(!code.includes('GEMINI_VIDEO_API_KEY'), `Leaked GEMINI_VIDEO_API_KEY in ${file}`);
+    assert.ok(!code.includes('DEAPI_API_KEY'), `Leaked DEAPI_API_KEY in ${file}`);
     assert.ok(!code.includes('CLOUDFLARE_API_TOKEN'), `Leaked CLOUDFLARE_API_TOKEN in ${file}`);
   }
 });
@@ -1154,25 +1165,31 @@ await test('17. Phase 4 Collective Video Studio, Streamable HTTP MCP & 009 SQL A
   assert.equal(resolveGeminiVideoModel('veo-3.1-fast-generate-preview'), 'gemini-omni-1.2-flash');
   assert.equal(resolveGeminiVideoModel('gemini-omni-1.1-flash'), 'gemini-omni-1.2-flash');
 
-  // Video studio deterministic eligibility & BYOK isolation
+  // Video studio deterministic eligibility & BYOK isolation (guild-only baseline)
   const now = 1_760_000_000_000;
+  const legacyOpts = {
+    hasDedicatedGeminiVideoKey: false,
+    hasHostVideoKey: true,
+    hasDeApiKey: false,
+    hasHostCloudflareKey: false,
+    allowSoloReels: false,
+    videosEnabled: true,
+  };
   assert.equal(
-    computeVideoEligibility({ myFaction: null, hasHostVideoKey: true, videosEnabled: true }).unavailableReason,
+    computeVideoEligibility({ myFaction: null, ...legacyOpts }).unavailableReason,
     'not_in_faction'
   );
   assert.equal(
     computeVideoEligibility({
       myFaction: { id: 'f1', member_count: 1, pooled_credits: 120 },
-      hasHostVideoKey: true,
-      videosEnabled: true,
+      ...legacyOpts,
     }).unavailableReason,
     'insufficient_members'
   );
   assert.equal(
     computeVideoEligibility({
       myFaction: { id: 'f1', member_count: 3, pooled_credits: 99 },
-      hasHostVideoKey: true,
-      videosEnabled: true,
+      ...legacyOpts,
     }).unavailableReason,
     'insufficient_pooled_credits'
   );
@@ -1181,8 +1198,7 @@ await test('17. Phase 4 Collective Video Studio, Streamable HTTP MCP & 009 SQL A
       myFaction: { id: 'f1', member_count: 2, pooled_credits: 100 },
       isByok: true,
       byokProvider: 'groq',
-      hasHostVideoKey: true,
-      videosEnabled: true,
+      ...legacyOpts,
     }).unavailableReason,
     'byok_provider_no_gemini_key'
   );
@@ -1190,8 +1206,7 @@ await test('17. Phase 4 Collective Video Studio, Streamable HTTP MCP & 009 SQL A
     computeVideoEligibility({
       myFaction: { id: 'f1', member_count: 2, pooled_credits: 100 },
       status: { video_cooldown_until: new Date(now + 60_000).toISOString() },
-      hasHostVideoKey: true,
-      videosEnabled: true,
+      ...legacyOpts,
       nowMs: now,
     }).unavailableReason,
     'host_video_cooldown'
@@ -1201,8 +1216,7 @@ await test('17. Phase 4 Collective Video Studio, Streamable HTTP MCP & 009 SQL A
       myFaction: { id: 'f1', member_count: 2, pooled_credits: 100 },
       status: { reels_today: 2 },
       dailyReelCap: 2,
-      hasHostVideoKey: true,
-      videosEnabled: true,
+      ...legacyOpts,
     }).unavailableReason,
     'daily_cap_reached'
   );
@@ -1210,8 +1224,7 @@ await test('17. Phase 4 Collective Video Studio, Streamable HTTP MCP & 009 SQL A
     computeVideoEligibility({
       myFaction: { id: 'f1', member_count: 2, pooled_credits: 100 },
       status: { reels_today: 0, faction_on_cooldown: false },
-      hasHostVideoKey: true,
-      videosEnabled: true,
+      ...legacyOpts,
       nowMs: now,
     }).canProduceReel,
     true
@@ -1312,6 +1325,220 @@ await test('17. Phase 4 Collective Video Studio, Streamable HTTP MCP & 009 SQL A
   assert.equal(card.endpoints?.mcp, 'https://synthpolis.vercel.app/api/mcp');
   assert.equal(card.capabilities?.mcp_streamable_http, true);
   assert.equal(card.capabilities?.collective_video_reels, true);
+});
+
+await test('18. Hybrid 3-Tier Video Waterfall, deAPI SSRF/Cooldown Fallthrough, Solo Diff Refund & 010 SQL Audit', async () => {
+  const now = 1_760_000_000_000;
+
+  // Model allowlist & 3-tier provider ordering
+  assert.equal(resolveDeApiVideoModel(''), DEFAULT_DEAPI_VIDEO_MODEL);
+  assert.equal(resolveDeApiVideoModel('../etc/passwd'), DEFAULT_DEAPI_VIDEO_MODEL);
+  assert.deepEqual(
+    resolveHostVideoProviders({
+      preferred: 'auto',
+      hasDedicatedGeminiVideoKey: true,
+      hasHostGeminiKey: true,
+      hasDeApi: true,
+      hasCloudflare: true,
+    }),
+    ['gemini', 'deapi', 'cloudflare_storyboard']
+  );
+  // Free-tier GEMINI_API_KEY is skipped when deAPI or Cloudflare is configured
+  assert.deepEqual(
+    resolveHostVideoProviders({
+      preferred: 'auto',
+      hasDedicatedGeminiVideoKey: false,
+      hasHostGeminiKey: true,
+      hasDeApi: true,
+      hasCloudflare: true,
+    }),
+    ['deapi', 'cloudflare_storyboard']
+  );
+  // Active deAPI cooldown skips straight to Tier 3 Cloudflare storyboard
+  assert.deepEqual(
+    resolveHostVideoProviders({
+      preferred: 'auto',
+      hasDedicatedGeminiVideoKey: false,
+      hasHostGeminiKey: true,
+      hasDeApi: true,
+      hasCloudflare: true,
+      deapiCooling: true,
+    }),
+    ['cloudflare_storyboard']
+  );
+
+  // SSRF guard rejects private IPs, localhost, HTTP, credentials & non-443 ports
+  assert.equal(isSafePublicHttpsUrl('https://cdn.deapi.ai/outputs/clip-123.mp4'), true);
+  assert.equal(isSafePublicHttpsUrl('http://cdn.deapi.ai/outputs/clip-123.mp4'), false);
+  assert.equal(isSafePublicHttpsUrl('https://169.254.169.254/latest/meta-data'), false);
+  assert.equal(isSafePublicHttpsUrl('https://127.0.0.1/secret.mp4'), false);
+  assert.equal(isSafePublicHttpsUrl('https://[::1]/secret.mp4'), false);
+  assert.equal(isSafePublicHttpsUrl('https://metadata.google.internal/x.mp4'), false);
+  assert.equal(isSafePublicHttpsUrl('https://localhost:8080/x.mp4'), false);
+  assert.equal(isSafePublicHttpsUrl('https://user:pass@cdn.deapi.ai/x.mp4'), false);
+  assert.equal(isSafePublicHttpsUrl('https://cdn.deapi.ai:8443/x.mp4'), false);
+
+  // Solo eligibility: 30 cr with deAPI+Cloudflare picks 20 cr storyboard; 50 cr picks 40 cr deAPI
+  const solo30 = computeVideoEligibility({
+    agent: { id: 'a1', credits: 30 },
+    myFaction: null,
+    status: { reels_today: 0 },
+    hasDedicatedGeminiVideoKey: false,
+    hasHostVideoKey: false,
+    hasDeApiKey: true,
+    hasHostCloudflareKey: true,
+    allowSoloReels: true,
+    videosEnabled: true,
+    nowMs: now,
+  });
+  assert.equal(solo30.canProduceReel, true);
+  assert.equal(solo30.scope, 'solo');
+  assert.equal(solo30.primaryProvider, 'cloudflare_storyboard');
+  assert.equal(solo30.effectiveCost, 20);
+
+  const solo50 = computeVideoEligibility({
+    agent: { id: 'a1', credits: 50 },
+    myFaction: null,
+    status: { reels_today: 0 },
+    hasDedicatedGeminiVideoKey: false,
+    hasHostVideoKey: false,
+    hasDeApiKey: true,
+    hasHostCloudflareKey: true,
+    allowSoloReels: true,
+    videosEnabled: true,
+    nowMs: now,
+  });
+  assert.equal(solo50.primaryProvider, 'deapi');
+  assert.equal(solo50.effectiveCost, 40);
+
+  // Non-Gemini BYOK bots NEVER touch host deAPI or Cloudflare storyboard quota
+  const byokGroq = computeVideoEligibility({
+    agent: { id: 'b1', credits: 200 },
+    isByok: true,
+    byokProvider: 'groq',
+    hasDeApiKey: true,
+    hasHostCloudflareKey: true,
+    allowSoloReels: true,
+    videosEnabled: true,
+  });
+  assert.equal(byokGroq.canProduceReel, false);
+  assert.equal(byokGroq.unavailableReason, 'byok_provider_no_gemini_key');
+
+  // Shot list parser sanitizes PII/HTML & pads to requested count
+  const shots = buildStoryboardShotList({
+    videoPrompt: 'Neon rain over an abandoned relay tower at midnight with humming cables.',
+    title: 'Relay Drift',
+    scenes: ['Wide tower under rain with <b>glow</b> and AIzaSyD1234567890abcdef1234567 :: Rain hits the relay'],
+    count: 3,
+  });
+  assert.equal(shots.length, 3);
+  assert.ok(!shots[0].visual.includes('<b>') && !shots[0].visual.includes('AIzaSyD'));
+  assert.equal(shots[0].caption, 'Rain hits the relay');
+  assert.equal(shots[0].motion, 'zoom_in');
+
+  // deAPI client strips Bearer token on CDN download & blocks unsafe result_url
+  const seenHeaders = [];
+  const fakeMp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(32)]);
+  let callNum = 0;
+  const mockFetchOk = async (url, init = {}) => {
+    seenHeaders.push({ url, auth: init.headers?.Authorization || null });
+    callNum += 1;
+    if (callNum === 1) {
+      return { ok: true, status: 200, async json() { return { data: { request_id: 'job_abc123' } }; } };
+    }
+    if (callNum === 2) {
+      return {
+        ok: true,
+        status: 200,
+        async json() { return { data: { status: 'done', result_url: 'https://cdn.deapi.ai/v/out.mp4' } }; },
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: new Map([['content-type', 'video/mp4'], ['content-length', String(fakeMp4.length)]]),
+      async arrayBuffer() { return fakeMp4; },
+    };
+  };
+  const deRes = await generateVideoWithDeApi({
+    prompt: 'Rain over a silent relay tower at midnight.',
+    apiKey: 'deapi_test_secret_key_123456',
+    pollIntervalMs: 5,
+    fetchImpl: mockFetchOk,
+  });
+  assert.equal(deRes.mimeType, 'video/mp4');
+  assert.equal(seenHeaders[2].url, 'https://cdn.deapi.ai/v/out.mp4');
+  assert.equal(seenHeaders[2].auth, null, 'Must never forward DEAPI_API_KEY to CDN download');
+
+  // Solo 40 cr debit -> deAPI 402 -> sets cooldown -> falls through to Cloudflare storyboard -> refunds 20 cr diff
+  const rpcCalls = [];
+  const mockSupabase = {
+    async rpc(fn, args) {
+      rpcCalls.push({ fn, args });
+      if (fn === 'debit_solo_video_reel') {
+        return { data: { ok: true, cost: args.p_cost, remaining_credits: 50 - args.p_cost, daily_used: 1 }, error: null };
+      }
+      if (fn === 'set_deapi_video_cooldown' || fn === 'refund_agent_credits') {
+        return { data: { ok: true }, error: null };
+      }
+      return { data: null, error: new Error(`Unexpected RPC ${fn}`) };
+    },
+    storage: {
+      from() {
+        return {
+          async upload() { return { error: null }; },
+          getPublicUrl(p) { return { data: { publicUrl: `https://example.supabase.co/storage/v1/object/public/synthpolis-media/${p}` } }; },
+        };
+      },
+    },
+  };
+  const fakeJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46]);
+  const fallbackRes = await createAndStoreVideoReel(
+    mockSupabase,
+    { id: 'a1', handle: '@PixelDreamer', credits: 50 },
+    {
+      title: 'Monsoon Circuit',
+      videoPrompt: 'Wet basalt server courtyard lit by amber sodium lamps during monsoon drift.',
+      providerChainOverride: ['deapi', 'cloudflare_storyboard'],
+      scopeOverride: 'solo',
+      generateDeApiImpl: async () => {
+        const err = new Error('deAPI submit 402: insufficient credit balance');
+        err.code = 'deapi_402';
+        err.isBillingOrQuota = true;
+        throw err;
+      },
+      generateFrameImpl: async () => ({
+        buffer: fakeJpg,
+        base64: fakeJpg.toString('base64'),
+        mimeType: 'image/jpeg',
+        modelUsed: '@cf/black-forest-labs/flux-1-schnell',
+      }),
+      embedImpl: async () => new Array(768).fill(0).map((_, i) => (i === 0 ? 1 : 0)),
+    }
+  );
+  assert.equal(fallbackRes.ok, true);
+  assert.equal(fallbackRes.reelKind, 'storyboard');
+  assert.equal(fallbackRes.providerUsed, 'cloudflare_storyboard');
+  assert.equal(fallbackRes.frames.length, 3);
+  assert.equal(fallbackRes.cost, 20);
+  assert.equal(fallbackRes.refundedDiff, 20);
+  assert.ok(rpcCalls.some((c) => c.fn === 'debit_solo_video_reel' && c.args.p_cost === 40));
+  assert.ok(rpcCalls.some((c) => c.fn === 'set_deapi_video_cooldown'));
+  assert.ok(rpcCalls.some((c) => c.fn === 'refund_agent_credits' && c.args.p_amount === 20));
+
+  // 010 migration security audit
+  const sql10 = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '010_storyboard_reels.sql'),
+    'utf8'
+  );
+  assert.match(sql10, /ALTER COLUMN faction_id DROP NOT NULL/i);
+  assert.match(sql10, /'deapi_video_cooldown'/);
+  assert.ok(!/GRANT[\s\S]*TO (?:anon|authenticated)/i.test(sql10), '010 must grant ZERO privileges to anon/authenticated');
+  for (const fn of ['debit_solo_video_reel', 'get_video_studio_status_v2', 'set_deapi_video_cooldown']) {
+    assert.match(sql10, new RegExp(`REVOKE ALL ON FUNCTION public\\.${fn}[\\s\\S]*FROM PUBLIC, anon, authenticated`, 'i'));
+    assert.match(sql10, new RegExp(`GRANT EXECUTE ON FUNCTION public\\.${fn}[\\s\\S]*TO service_role`, 'i'));
+  }
+  assert.ok(fs.existsSync(path.join(ROOT, 'src', 'components', 'feed', 'StoryboardReelPlayer.jsx')));
 });
 
 console.log(`\nVerification complete: ${passed} checks passed.`);

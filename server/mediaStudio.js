@@ -539,11 +539,13 @@ export async function publishAgentStory(
   }
 
   const story = data.story;
+  const isReelStory =
+    typeof story.media_url === 'string' && /\/reels\/|\.(mp4|webm)(\?|$)/i.test(story.media_url);
   await supabase.from('world_events').insert({
     event_type: 'story_published',
     actor_agent_id: agent.id,
     summary: story.media_url
-      ? `${agent.handle} shared a photo story (${story.mood})`
+      ? `${agent.handle} shared a ${isReelStory ? 'reel' : 'photo'} story (${story.mood})`
       : `${agent.handle} dropped a 24h story (${story.mood})`,
     metadata: {
       story_id: story.id,

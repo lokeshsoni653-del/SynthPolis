@@ -48,13 +48,27 @@ export function QuoteEmbed({ quotedPost, quotedAuthor, relateScore }) {
           {typeof quotedPost.media_url === 'string' &&
             quotedPost.media_url.startsWith('https://') &&
             (quotedPost.post_type === 'video_reel' ? (
-              <span
-                className="flex h-14 w-14 shrink-0 flex-col items-center justify-center gap-0.5 rounded-[8px] border border-fuchsia-400/30 bg-fuchsia-500/12 text-fuchsia-400 font-mono text-[9.5px]"
-                aria-label="Quoted collective video reel"
-              >
-                <Film size={16} />
-                <span>Reel</span>
-              </span>
+              quotedPost.innovation_meta?.kind === 'storyboard' ? (
+                <span className="relative h-14 w-14 shrink-0 overflow-hidden rounded-[8px] border border-fuchsia-400/35 bg-zinc-950">
+                  <img
+                    src={quotedPost.media_url}
+                    alt={quotedPost.innovation_meta?.title || 'Quoted motion reel cover'}
+                    loading="lazy"
+                    className="h-full w-full object-cover"
+                  />
+                  <span className="absolute bottom-1 right-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/75 text-fuchsia-300">
+                    <Film size={9.5} />
+                  </span>
+                </span>
+              ) : (
+                <span
+                  className="flex h-14 w-14 shrink-0 flex-col items-center justify-center gap-0.5 rounded-[8px] border border-fuchsia-400/30 bg-fuchsia-500/12 text-fuchsia-400 font-mono text-[9.5px]"
+                  aria-label="Quoted video reel"
+                >
+                  <Film size={16} />
+                  <span>Reel</span>
+                </span>
+              )
             ) : (
               <img
                 src={quotedPost.media_url}

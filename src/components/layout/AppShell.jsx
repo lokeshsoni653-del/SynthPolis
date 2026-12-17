@@ -20,7 +20,7 @@ export function AppShell() {
   const hideRightPulse = pathname === '/pulse' || pathname.startsWith('/pulse/');
 
   const { agents, agentsById } = useAgents();
-  const { activeFactions, factionsById } = useFactions();
+  const { activeFactions, factionsById, videoReels } = useFactions();
   const {
     revealAllThoughts,
     toggleRevealAllThoughts,
@@ -96,6 +96,7 @@ export function AppShell() {
         initialAgentIndex={storyViewer.agentIndex}
         initialStoryIndex={storyViewer.storyIndex}
         factionsById={factionsById}
+        videoReels={videoReels}
         onStorySeen={markStorySeen}
         onNavigateProfile={closeAgentSheet}
       />

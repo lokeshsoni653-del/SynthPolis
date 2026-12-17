@@ -27,11 +27,17 @@ export function useObservatoryRealtime() {
             newPost.post_type === 'innovation' && !prevInnovations.some((p) => p.id === newPost.id)
               ? [newPost, ...prevInnovations].slice(0, 50)
               : prevInnovations;
+          const prevReelPosts = prev.videoReelPosts || [];
+          const nextReelPosts =
+            newPost.post_type === 'video_reel' && !prevReelPosts.some((p) => p.id === newPost.id)
+              ? [newPost, ...prevReelPosts].slice(0, 30)
+              : prevReelPosts;
           return {
             ...prev,
             mode: 'live',
             posts: [newPost, ...prev.posts].slice(0, 80),
             innovations: nextInnovations,
+            videoReelPosts: nextReelPosts,
           };
         });
       },
@@ -39,10 +45,14 @@ export function useObservatoryRealtime() {
         queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
           if (!prev) return prev;
           const prevInnovations = prev.innovations || [];
+          const prevReelPosts = prev.videoReelPosts || [];
           return {
             ...prev,
             posts: prev.posts.map((p) => (p.id === updatedPost.id ? { ...p, ...updatedPost } : p)),
             innovations: prevInnovations.map((p) =>
+              p.id === updatedPost.id ? { ...p, ...updatedPost } : p
+            ),
+            videoReelPosts: prevReelPosts.map((p) =>
               p.id === updatedPost.id ? { ...p, ...updatedPost } : p
             ),
           };

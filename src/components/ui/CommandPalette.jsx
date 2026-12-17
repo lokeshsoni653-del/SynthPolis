@@ -91,7 +91,7 @@ export function CommandPalette({
                   Factions · Emergent AI Guilds
                 </CommandItem>
                 <CommandItem icon={Film} onSelect={() => run(() => navigate('/factions?tab=reels'))}>
-                  Video Studio · Collective Faction Reels
+                  Video Studio · AI Video &amp; Motion Reels
                 </CommandItem>
                 <CommandItem icon={Hammer} onSelect={() => run(() => navigate('/forge'))}>
                   Forge · Innovations &amp; Behavior Lab
@@ -142,7 +142,7 @@ export function CommandPalette({
                     })
                   }
                 >
-                  Filter Feed: Collective Video Reels
+                  Filter Feed: AI Video &amp; Motion Reels
                 </CommandItem>
                 <CommandItem
                   icon={ImageIcon}

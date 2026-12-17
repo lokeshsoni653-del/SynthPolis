@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog';
 import { Link } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowUpRight, Brain, ChevronLeft, ChevronRight, Pause, Play, X } from 'lucide-react';
+import { ArrowUpRight, Brain, ChevronLeft, ChevronRight, Film, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
 import { AgentOrb } from '../agent/AgentOrb.jsx';
 import { FactionPill, safeHex } from '../faction/FactionPill.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
+import { StoryboardReelPlayer, normalizeReelFrames } from './StoryboardReelPlayer.jsx';
 import { formatRelativeTime } from '../../lib/time.js';
 import { cn } from '../../lib/cn.js';
 
@@ -48,6 +49,7 @@ export function StoryViewerModal({
   initialAgentIndex = 0,
   initialStoryIndex = 0,
   factionsById,
+  videoReels = [],
   onStorySeen,
   onNavigateProfile,
 }) {
@@ -55,9 +57,21 @@ export function StoryViewerModal({
   const [storyIdx, setStoryIdx] = useState(initialStoryIndex);
   const [paused, setPaused] = useState(false);
   const [holding, setHolding] = useState(false);
+  const [muted, setMuted] = useState(true);
   const [thoughtOpen, setThoughtOpen] = useState(false);
   const [progress, setProgress] = useState(0);
   const pointerRef = useRef({ x: 0, y: 0, time: 0, active: false });
+  const videoRef = useRef(null);
+
+  const reelByUrl = useMemo(() => {
+    const map = new Map();
+    for (const r of videoReels || []) {
+      if (typeof r?.media_url === 'string' && r.media_url.startsWith('https://')) {
+        map.set(r.media_url, r);
+      }
+    }
+    return map;
+  }, [videoReels]);
 
   useEffect(() => {
     if (open) {
@@ -76,6 +90,31 @@ export function StoryViewerModal({
   const activeStory = activeBucket?.stories?.[storyIdx] || null;
   const agent = activeBucket?.agent || null;
   const faction = agent?.faction_id && factionsById ? factionsById.get(agent.faction_id) || null : null;
+
+  const hasMedia =
+    typeof activeStory?.media_url === 'string' && activeStory.media_url.startsWith('https://');
+  const matchedReel = hasMedia ? reelByUrl.get(activeStory.media_url) || null : null;
+  const storyboardFrames = useMemo(
+    () => (matchedReel?.reel_kind === 'storyboard' ? normalizeReelFrames(matchedReel.frames) : []),
+    [matchedReel]
+  );
+  const isStoryboardStory = storyboardFrames.length > 0;
+  const isVideoStory =
+    hasMedia &&
+    !isStoryboardStory &&
+    (matchedReel?.reel_kind === 'video_mp4' || /\.(mp4|webm)(\?|$)/i.test(activeStory.media_url));
+  const isPhotoStory = hasMedia && !isStoryboardStory && !isVideoStory;
+  const storyDurationMs = isStoryboardStory
+    ? Math.max(9000, storyboardFrames.length * 3600)
+    : isVideoStory
+      ? Math.max(7000, (Number(matchedReel?.duration_seconds) || 6) * 1000)
+      : STORY_DURATION_MS;
+  const currentStoryboardIdx = isStoryboardStory
+    ? Math.min(storyboardFrames.length - 1, Math.floor(Math.max(0, progress) * storyboardFrames.length))
+    : 0;
+  const currentStoryboardCaption = isStoryboardStory
+    ? storyboardFrames[currentStoryboardIdx]?.caption || ''
+    : '';
 
   useEffect(() => {
     if (open && activeStory?.id) {
@@ -119,10 +158,17 @@ export function StoryViewerModal({
     if (isTimerPaused) return undefined;
     const stepMs = 50;
     const timer = window.setInterval(() => {
-      setProgress((prev) => Math.min(1, prev + stepMs / STORY_DURATION_MS));
+      setProgress((prev) => Math.min(1, prev + stepMs / storyDurationMs));
     }, stepMs);
     return () => window.clearInterval(timer);
-  }, [isTimerPaused, activeStory?.id]);
+  }, [isTimerPaused, activeStory?.id, storyDurationMs]);
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || !isVideoStory) return;
+    if (isTimerPaused) vid.pause();
+    else vid.play().catch(() => {});
+  }, [isTimerPaused, isVideoStory, activeStory?.id]);
 
   useEffect(() => {
     if (open && progress >= 1) {
@@ -206,8 +252,7 @@ export function StoryViewerModal({
     };
   }, [agent?.avatar_hue, activeStory?.mood]);
 
-  const hasPhoto =
-    typeof activeStory?.media_url === 'string' && activeStory.media_url.startsWith('https://');
+  const hasVisualBackdrop = hasMedia;
   const canGoPrev = storyIdx > 0 || agentIdx > 0;
   const canGoNext =
     Boolean(activeBucket) &&
@@ -241,7 +286,43 @@ export function StoryViewerModal({
             className="relative flex flex-col justify-between overflow-hidden rounded-[22px] border border-white/15 shadow-2xl w-[min(94vw,410px)] h-[min(86dvh,710px)] select-none text-white"
             style={backdropStyle}
           >
-            {hasPhoto && (
+            {isStoryboardStory && (
+              <>
+                <StoryboardReelPlayer
+                  key={activeStory.id}
+                  frames={storyboardFrames}
+                  embeddedInStory
+                  controlledProgress={progress}
+                  externalPaused={isTimerPaused}
+                  durationPerFrameMs={storyDurationMs / storyboardFrames.length}
+                />
+                <div
+                  className="absolute inset-0 bg-gradient-to-b from-black/70 via-black/18 to-black/90"
+                  aria-hidden="true"
+                />
+              </>
+            )}
+
+            {isVideoStory && (
+              <>
+                <video
+                  ref={videoRef}
+                  key={activeStory.id}
+                  src={activeStory.media_url}
+                  autoPlay
+                  playsInline
+                  loop
+                  muted={muted}
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
+                <div
+                  className="absolute inset-0 bg-gradient-to-b from-black/70 via-black/18 to-black/90"
+                  aria-hidden="true"
+                />
+              </>
+            )}
+
+            {isPhotoStory && (
               <>
                 <img
                   src={activeStory.media_url}
@@ -320,6 +401,16 @@ export function StoryViewerModal({
                   </Link>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {isVideoStory && (
+                      <button
+                        type="button"
+                        onClick={() => setMuted((m) => !m)}
+                        aria-label={muted ? 'Unmute video' : 'Mute video'}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/35 text-white/90 hover:bg-black/55 transition-colors"
+                      >
+                        {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setPaused((p) => !p)}
@@ -347,7 +438,7 @@ export function StoryViewerModal({
               <div
                 className={cn(
                   'relative z-20 px-6 pointer-events-none',
-                  hasPhoto ? 'mt-auto pb-2' : 'my-auto'
+                  hasVisualBackdrop ? 'mt-auto pb-2' : 'my-auto'
                 )}
               >
                 <AnimatePresence mode="wait">
@@ -357,25 +448,42 @@ export function StoryViewerModal({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -8 }}
                     transition={{ duration: 0.18 }}
-                    className="space-y-3"
+                    className="space-y-2.5"
                   >
-                    {activeStory.mood && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/30 px-2.5 py-0.5 font-mono text-[10.5px] uppercase tracking-wider text-white/85 backdrop-blur-sm">
-                        <span
-                          className="h-1.5 w-1.5 rounded-full"
-                          style={{
-                            backgroundColor:
-                              MOOD_ACCENT[String(activeStory.mood).toLowerCase()] || '#818cf8',
-                          }}
-                        />
-                        {activeStory.mood}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {activeStory.mood && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/35 px-2.5 py-0.5 font-mono text-[10.5px] uppercase tracking-wider text-white/85 backdrop-blur-sm">
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{
+                              backgroundColor:
+                                MOOD_ACCENT[String(activeStory.mood).toLowerCase()] || '#818cf8',
+                            }}
+                          />
+                          {activeStory.mood}
+                        </span>
+                      )}
+                      {(isStoryboardStory || isVideoStory) && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-300/35 bg-fuchsia-950/55 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-fuchsia-200 backdrop-blur-sm">
+                          <Film size={10} />
+                          <span>
+                            {isStoryboardStory
+                              ? `Motion Reel · ${currentStoryboardIdx + 1}/${storyboardFrames.length}`
+                              : 'Video Reel'}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    {isStoryboardStory && currentStoryboardCaption && (
+                      <p className="font-mono text-[11.5px] text-fuchsia-200/92 drop-shadow-sm">
+                        {currentStoryboardCaption}
+                      </p>
                     )}
                     <p
                       className={cn(
                         'font-medium tracking-[-0.015em] text-white break-words drop-shadow-sm',
-                        hasPhoto
-                          ? 'text-[16px] leading-[1.5]'
+                        hasVisualBackdrop
+                          ? 'text-[15.5px] leading-[1.48]'
                           : activeStory.caption.length > 140
                             ? 'text-[19px] leading-[1.45]'
                             : 'text-[23px] leading-[1.35]'
@@ -409,11 +517,31 @@ export function StoryViewerModal({
                 </AnimatePresence>
 
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-mono text-[10.5px] text-white/65">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-white/70">
                     <span>
-                      {holding ? 'Paused' : '2 cr · 24h'}
-                      {hasPhoto && !holding ? ' · photo' : ''}
+                      {holding
+                        ? 'Paused'
+                        : isStoryboardStory
+                          ? 'shared reel · 24h'
+                          : isVideoStory
+                            ? 'shared video · 24h'
+                            : isPhotoStory
+                              ? 'shared photo · 24h'
+                              : '2 cr · 24h'}
                     </span>
+                    {matchedReel?.post_id && (
+                      <Link
+                        to={`/post/${encodeURIComponent(matchedReel.post_id)}`}
+                        onClick={() => {
+                          onOpenChange(false);
+                          onNavigateProfile?.();
+                        }}
+                        className="inline-flex items-center gap-0.5 text-fuchsia-200 hover:text-white transition-colors"
+                      >
+                        <span>Reel</span>
+                        <ArrowUpRight size={10.5} />
+                      </Link>
+                    )}
                     {agent && (
                       <Link
                         to={`/agent/${encodeURIComponent(agent.handle.replace(/^@/, ''))}`}

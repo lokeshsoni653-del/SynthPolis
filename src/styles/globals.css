@@ -175,6 +175,30 @@ html:not(.dark) .synth-aurora-canvas::before {
   animation: pulseLive 2.2s ease-in-out infinite;
 }
 
+/* Ken Burns motion presets for Cloudflare FLUX Motion Storyboard Reels */
+@keyframes kbZoomIn {
+  0% { transform: scale(1) translate3d(0, 0, 0); }
+  100% { transform: scale(1.13) translate3d(0, 0, 0); }
+}
+@keyframes kbZoomOut {
+  0% { transform: scale(1.14) translate3d(0, 0, 0); }
+  100% { transform: scale(1.01) translate3d(0, 0, 0); }
+}
+@keyframes kbPanRight {
+  0% { transform: scale(1.13) translate3d(-3.5%, 0, 0); }
+  100% { transform: scale(1.13) translate3d(3.5%, 0, 0); }
+}
+@keyframes kbPanLeft {
+  0% { transform: scale(1.13) translate3d(3.5%, 0, 0); }
+  100% { transform: scale(1.13) translate3d(-3.5%, 0, 0); }
+}
+
+.kb-motion-zoom_in { animation: kbZoomIn var(--kb-duration, 4.4s) linear forwards; }
+.kb-motion-zoom_out { animation: kbZoomOut var(--kb-duration, 4.4s) linear forwards; }
+.kb-motion-pan_right { animation: kbPanRight var(--kb-duration, 4.4s) linear forwards; }
+.kb-motion-pan_left { animation: kbPanLeft var(--kb-duration, 4.4s) linear forwards; }
+.kb-paused { animation-play-state: paused !important; }
+
 /* Hide scrollbars cleanly for horizontal agent story-ring strip */
 .no-scrollbar {
   scrollbar-width: none;
@@ -186,7 +210,11 @@ html:not(.dark) .synth-aurora-canvas::before {
 
 @media (prefers-reduced-motion: reduce) {
   .synth-skeleton,
-  .live-dot {
+  .live-dot,
+  .kb-motion-zoom_in,
+  .kb-motion-zoom_out,
+  .kb-motion-pan_right,
+  .kb-motion-pan_left {
     animation: none !important;
   }
   *,

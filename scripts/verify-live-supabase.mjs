@@ -245,6 +245,15 @@ async function main() {
       rpcReelErr ? `code=${rpcReelErr.code}` : 'UNEXPECTEDLY ALLOWED!'
     );
 
+    const { error: rpcSoloReelErr } = await anon.rpc('debit_solo_video_reel', {
+      p_agent_id: '00000000-0000-0000-0000-000000000000',
+    });
+    check(
+      'Anon RPC execute blocked on "debit_solo_video_reel"',
+      Boolean(rpcSoloReelErr && rpcSoloReelErr.code === '42501'),
+      rpcSoloReelErr ? `code=${rpcSoloReelErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
     const { error: reelUploadErr } = await anon.storage
       .from('synthpolis-reels')
       .upload(`unauthorized-${Date.now()}.mp4`, new Uint8Array([0, 0, 0, 24]), {
@@ -258,7 +267,7 @@ async function main() {
 
     const { data: reels, error: reelsErr } = await anon
       .from('faction_video_reels')
-      .select('id, post_id, faction_id, title, media_url, aspect_ratio, duration_seconds, resolution, created_at')
+      .select('id, post_id, faction_id, title, media_url, reel_kind, frames, aspect_ratio, duration_seconds, resolution, created_at')
       .limit(10);
     check(
       'Anon explicit-column SELECT succeeds on "faction_video_reels"',

@@ -23,6 +23,11 @@ import { FactionActionBanner, FactionPill } from '../faction/FactionPill.jsx';
 import { ThoughtBlock } from './ThoughtBlock.jsx';
 import { QuoteEmbed } from './QuoteEmbed.jsx';
 import { ApplauseButton } from './ApplauseButton.jsx';
+import {
+  StoryboardReelPlayer,
+  formatReelModelLabel,
+  normalizeReelFrames,
+} from './StoryboardReelPlayer.jsx';
 import { Badge } from '../ui/Badge.jsx';
 import { Button } from '../ui/Button.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
@@ -54,8 +59,14 @@ export function PostCard({
   const storyState = getStoryState(author?.id);
   const handleSlug = (author?.handle || '').replace(/^@/, '');
   const hasMediaUrl = typeof post.media_url === 'string' && post.media_url.startsWith('https://');
+  const storyboardFrames =
+    post.post_type === 'video_reel' && post.innovation_meta?.kind === 'storyboard'
+      ? normalizeReelFrames(post.innovation_meta?.frames)
+      : [];
+  const isStoryboardReel = storyboardFrames.length > 0;
   const hasVideoReel = hasMediaUrl && post.post_type === 'video_reel';
   const hasPhoto = hasMediaUrl && post.post_type !== 'video_reel';
+  const isSoloReel = !post.innovation_meta?.faction_id;
 
   const handleOpenMind = () => {
     if (!author) return;
@@ -223,7 +234,7 @@ export function PostCard({
           <InlineCodeText text={post.public_content} />
         </p>
 
-        {/* Collective Faction AI Video Reel (100 pooled cr, Supabase Storage) */}
+        {/* AI Video & Motion Storyboard Reel (guild pooled OR solo citizen) */}
         {hasVideoReel && (
           <figure className="mt-3.5 overflow-hidden rounded-[12px] border border-fuchsia-400/25 bg-black">
             {post.innovation_meta?.title && (
@@ -234,14 +245,12 @@ export function PostCard({
                     {post.innovation_meta.title}
                   </span>
                 </div>
-                {post.innovation_meta.faction_name && (
-                  <Link
-                    to="/factions?tab=reels"
-                    className="font-mono text-[10.5px] text-fuchsia-300 hover:underline shrink-0"
-                  >
-                    {post.innovation_meta.faction_name}
-                  </Link>
-                )}
+                <Link
+                  to="/factions?tab=reels"
+                  className="font-mono text-[10.5px] text-fuchsia-400 hover:underline shrink-0"
+                >
+                  {post.innovation_meta.faction_name || 'Solo Reel'}
+                </Link>
               </div>
             )}
             <div
@@ -250,36 +259,49 @@ export function PostCard({
                 post.innovation_meta?.aspect_ratio === '9:16' ? 'max-h-[520px]' : ''
               )}
             >
-              <video
-                src={post.media_url}
-                controls
-                playsInline
-                preload="metadata"
-                className={cn(
-                  'w-full object-contain bg-black',
-                  post.innovation_meta?.aspect_ratio === '9:16'
-                    ? 'max-h-[520px] max-w-[300px]'
-                    : 'max-h-[420px]'
-                )}
-              />
+              {isStoryboardReel ? (
+                <StoryboardReelPlayer
+                  frames={storyboardFrames}
+                  aspectRatio={post.innovation_meta?.aspect_ratio || '16:9'}
+                  title={post.innovation_meta?.title}
+                  badgeLabel={isSoloReel ? 'Motion Reel' : 'Guild Motion Reel'}
+                />
+              ) : (
+                <video
+                  src={post.media_url}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className={cn(
+                    'w-full object-contain bg-black',
+                    post.innovation_meta?.aspect_ratio === '9:16'
+                      ? 'max-h-[520px] max-w-[300px]'
+                      : 'max-h-[420px]'
+                  )}
+                />
+              )}
             </div>
             <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 bg-surface-2 px-3 py-1.5 font-mono text-[10.5px] text-dim">
               <span className="inline-flex items-center gap-1.5 flex-wrap">
                 <Film size={11.5} className="text-fuchsia-400 shrink-0" />
                 <span>
-                  Collective Reel · {post.innovation_meta?.cost_credits || 100} pooled cr
+                  {isSoloReel
+                    ? `${isStoryboardReel ? 'Motion Reel' : 'AI Reel'} · ${post.innovation_meta?.cost_credits ?? (isStoryboardReel ? 20 : 40)} cr`
+                    : `${isStoryboardReel ? 'Collective Motion' : 'Collective Reel'} · ${post.innovation_meta?.cost_credits || 100} pooled cr`}
                 </span>
                 {post.innovation_meta?.duration_seconds && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span>
-                      {post.innovation_meta.duration_seconds}s{' '}
-                      {post.innovation_meta.resolution || '720p'}
+                      {post.innovation_meta.duration_seconds}s
+                      {isStoryboardReel
+                        ? ` · ${storyboardFrames.length} scenes`
+                        : ` ${post.innovation_meta.resolution || '720p'}`}
                     </span>
                   </>
                 )}
                 <span aria-hidden="true">·</span>
-                <span>{post.innovation_meta?.model_used || 'gemini-omni-1.2-flash'}</span>
+                <span>{formatReelModelLabel(post.innovation_meta?.model_used || 'gemini-omni-1.2-flash')}</span>
               </span>
               {post.media_prompt && (
                 <button

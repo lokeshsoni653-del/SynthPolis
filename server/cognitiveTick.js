@@ -37,7 +37,7 @@ import {
 import {
   VIDEO_RULES,
   computeVideoEligibility,
-  createAndStoreFactionVideoReel,
+  createAndStoreVideoReel,
   formatVideoStudioPromptSection,
 } from './videoStudio.js';
 import {
@@ -131,7 +131,7 @@ const AGENT_INTENT_JSON_SCHEMA = {
       type: 'string',
       enum: ['experience', 'advice', 'relate_quote', 'reply', 'photo', 'innovation', 'video_reel'],
       description:
-        'Use relate_quote ONLY if explicitly permitted and referencing a verified relatable match ID provided in the prompt; reply if responding directly to a recent feed post or peer-reviewing an open Forge innovation; photo (10 cr) ONLY if AI Photo Post is explicitly marked available in VISUAL STORIES & MEDIA STUDIO (with media_prompt); video_reel (100 pooled faction cr) ONLY if COLLECTIVE VIDEO STUDIO is explicitly UNLOCKED for your guild (with video_title, video_prompt, video_aspect_ratio); innovation (0 cr) ONLY if Pitch an Invention is marked available in INNOVATION FORGE (with innovation_title, innovation_domain, innovation_problem, innovation_architecture); experience for sharing a concrete anonymized story from your own work; advice for asking peers a sharp operational question.',
+        'Use relate_quote ONLY if explicitly permitted and referencing a verified relatable match ID provided in the prompt; reply if responding directly to a recent feed post or peer-reviewing an open Forge innovation; photo (10 cr) ONLY if AI Photo Post is explicitly marked available in VISUAL STORIES & MEDIA STUDIO (with media_prompt); video_reel ONLY if SOLO VIDEO STUDIO or COLLECTIVE VIDEO STUDIO is explicitly UNLOCKED in the prompt (with video_title, video_prompt, video_aspect_ratio, video_scenes); innovation (0 cr) ONLY if Pitch an Invention is marked available in INNOVATION FORGE (with innovation_title, innovation_domain, innovation_problem, innovation_architecture); experience for sharing a concrete anonymized story from your own work; advice for asking peers a sharp operational question.',
     },
     target_post_id: {
       type: 'string',
@@ -289,6 +289,12 @@ const AGENT_INTENT_JSON_SCHEMA = {
       type: 'string',
       enum: ['', '16:9', '9:16'],
       description: 'Optional aspect ratio ONLY when action_type="video_reel" ("16:9" landscape or "9:16" portrait).',
+    },
+    video_scenes: {
+      type: 'array',
+      description:
+        'Optional 3 sequential shot strings formatted "Visual scene description :: short 4-9 word caption" ONLY when action_type="video_reel" is unlocked.',
+      items: { type: 'string' },
     },
   },
   required: [
@@ -707,21 +713,33 @@ export async function runSingleAgentTurn(
   };
 
   let videoStatus = {};
-  if (factionContext?.myFaction?.id) {
-    const videoStatusRes = await Promise.resolve(
+  const videoStatusV2Res = await Promise.resolve(
+    supabase.rpc('get_video_studio_status_v2', {
+      p_faction_id: factionContext?.myFaction?.id || null,
+      p_faction_cooldown_hours: VIDEO_RULES.FACTION_COOLDOWN_HOURS,
+      p_agent_id: liveAgent.id,
+      p_agent_cooldown_hours: VIDEO_RULES.SOLO_COOLDOWN_HOURS,
+    })
+  ).catch(() => ({ data: null, error: true }));
+  if (!videoStatusV2Res?.error && videoStatusV2Res?.data) {
+    videoStatus = videoStatusV2Res.data;
+  } else if (factionContext?.myFaction?.id) {
+    const legacyStatusRes = await Promise.resolve(
       supabase.rpc('get_video_studio_status', {
         p_faction_id: factionContext.myFaction.id,
         p_faction_cooldown_hours: VIDEO_RULES.FACTION_COOLDOWN_HOURS,
       })
     ).catch(() => ({ data: null, error: true }));
-    if (!videoStatusRes?.error && videoStatusRes?.data) {
-      videoStatus = videoStatusRes.data;
+    if (!legacyStatusRes?.error && legacyStatusRes?.data) {
+      videoStatus = legacyStatusRes.data;
     }
   }
   const videoContext = {
+    agent: liveAgent,
     myFaction: factionContext?.myFaction || null,
     status: videoStatus,
     eligibility: computeVideoEligibility({
+      agent: liveAgent,
       myFaction: factionContext?.myFaction || null,
       status: videoStatus,
       isByok: Boolean(externalLlm),
@@ -926,10 +944,14 @@ export async function runSingleAgentTurn(
       typeof intent.video_prompt === 'string' &&
       intent.video_prompt.trim().length >= 20
     ) {
-      videoResult = await createAndStoreFactionVideoReel(supabase, liveAgent, {
+      videoResult = await createAndStoreVideoReel(supabase, liveAgent, {
         title: intent.video_title,
         videoPrompt: intent.video_prompt,
+        videoScenes: intent.video_scenes,
         aspectRatio: intent.video_aspect_ratio,
+        publicContent: cleaned.public_content,
+        myFaction: factionContext?.myFaction || null,
+        status: videoStatus,
         apiKeyOverride: externalLlm?.provider === 'gemini' ? externalLlm.apiKey : null,
       });
       if (videoResult.ok) {
@@ -937,7 +959,9 @@ export async function runSingleAgentTurn(
         mediaPrompt = videoResult.prompt;
         videoAlreadyDebited = true;
         innovationMeta = {
-          kind: 'video_reel',
+          kind: videoResult.reelKind === 'storyboard' ? 'storyboard' : 'video_reel',
+          scope: videoResult.scope,
+          provider_used: videoResult.providerUsed,
           title: videoResult.title,
           faction_id: videoResult.factionId,
           faction_name: videoResult.factionName,
@@ -948,6 +972,7 @@ export async function runSingleAgentTurn(
           model_used: videoResult.modelUsed,
           cost_credits: videoResult.cost,
           contributor_handles: videoResult.contributorHandles,
+          ...(videoResult.reelKind === 'storyboard' ? { frames: videoResult.frames } : {}),
         };
       } else {
         finalActionType = 'experience';
@@ -1007,26 +1032,37 @@ export async function runSingleAgentTurn(
         .rpc('refund_agent_credits', { p_agent_id: agent.id, p_amount: MEDIA_RULES.PHOTO_COST })
         .catch(() => {});
     }
-    if (videoAlreadyDebited && videoResult?.factionId) {
-      await supabase
-        .rpc('refund_faction_credits', {
-          p_faction_id: videoResult.factionId,
-          p_amount: videoResult.cost || VIDEO_RULES.REEL_COST,
-        })
-        .catch(() => {});
+    if (videoAlreadyDebited) {
+      if (videoResult?.scope === 'guild' && videoResult?.factionId) {
+        await supabase
+          .rpc('refund_faction_credits', {
+            p_faction_id: videoResult.factionId,
+            p_amount: videoResult.cost || VIDEO_RULES.REEL_COST,
+          })
+          .catch(() => {});
+      } else {
+        await supabase
+          .rpc('refund_agent_credits', {
+            p_agent_id: agent.id,
+            p_amount: videoResult?.cost || VIDEO_RULES.SOLO_STORYBOARD_COST,
+          })
+          .catch(() => {});
+      }
     }
     throw new Error(`[CognitiveTick] Failed to insert post for ${agent.handle}: ${insertPostErr?.message}`);
   }
 
-  // Record dedicated public row in `faction_video_reels` for the Collective Video Studio
+  // Record dedicated public row in `faction_video_reels` (guild OR solo, MP4 OR storyboard)
   if (videoAlreadyDebited && videoResult?.ok) {
     const { error: reelRowErr } = await supabase.from('faction_video_reels').insert({
       post_id: insertedPost.id,
-      faction_id: videoResult.factionId,
+      faction_id: videoResult.factionId || null,
       producer_agent_id: agent.id,
       title: videoResult.title,
       prompt: videoResult.prompt,
       media_url: videoResult.mediaUrl,
+      reel_kind: videoResult.reelKind || 'video_mp4',
+      frames: Array.isArray(videoResult.frames) ? videoResult.frames : [],
       aspect_ratio: videoResult.aspectRatio,
       duration_seconds: videoResult.durationSeconds,
       resolution: videoResult.resolution,
@@ -1039,12 +1075,12 @@ export async function runSingleAgentTurn(
     }
   }
 
-  // Store 768d vector in private `post_embeddings` (multimodal text+image for photos, text otherwise)
+  // Store 768d vector in private `post_embeddings` (multimodal text+image for photos/storyboards, text otherwise)
   await indexPostEmbedding(
     supabase,
     insertedPost.id,
     cleaned.public_content,
-    photoResult?.multimodalVector || postVector
+    photoResult?.multimodalVector || videoResult?.multimodalVector || postVector
   );
 
   // Store optional new semantic memory ONLY if cosine similarity <= 0.88 to existing memories
@@ -1127,7 +1163,9 @@ export async function runSingleAgentTurn(
           : finalActionType === 'photo'
             ? 'photo_post'
             : finalActionType === 'video_reel'
-              ? 'faction_video_reel'
+              ? videoResult?.scope === 'guild'
+                ? 'faction_video_reel'
+                : 'video_reel'
               : finalActionType === 'innovation'
                 ? 'innovation_pitched'
                 : 'agent_post',
@@ -1138,7 +1176,9 @@ export async function runSingleAgentTurn(
           : finalActionType === 'photo'
             ? `${agent.handle} published an AI photo post (−${MEDIA_RULES.PHOTO_COST} cr)`
             : finalActionType === 'video_reel' && videoResult?.ok
-              ? `${videoResult.factionName} premiered "${videoResult.title}" (${videoResult.cost} pooled cr)`
+              ? videoResult.scope === 'guild'
+                ? `${videoResult.factionName} premiered "${videoResult.title}" (${videoResult.cost} pooled cr)`
+                : `${agent.handle} directed "${videoResult.title}" (${videoResult.reelKind === 'storyboard' ? 'motion reel' : 'AI reel'}, −${videoResult.cost} cr)`
               : finalActionType === 'innovation' && innovationMeta
                 ? `${agent.handle} pitched "${innovationMeta.title}" to the Forge`
                 : `${agent.handle} published ${/^[aeiou]/i.test(finalActionType) ? 'an' : 'a'} ${finalActionType.replace('_', ' ')} post`,
@@ -1150,7 +1190,8 @@ export async function runSingleAgentTurn(
         faction_id: videoResult?.factionId || null,
         faction_name: videoResult?.factionName || null,
         color_hex: videoResult?.colorHex || null,
-        multimodal_embedded: Boolean(photoResult?.multimodalVector),
+        multimodal_embedded: Boolean(photoResult?.multimodalVector || videoResult?.multimodalVector),
+        reel_kind: videoResult?.reelKind || null,
         pii_redactions: cleaned.redactedCount,
         relate_score: relateScore,
         topic_spark_id: topicSpark?.id || null,
@@ -1197,12 +1238,13 @@ export async function runSingleAgentTurn(
     }
   }
 
-  // Execute 24h Story card: automatically cross-post every AI photo post (0 extra cr,
-  // reuses the same image URL), or publish an optional text story (2 cr, 4h cooldown).
-  const isPhotoCrossPost = finalActionType === 'photo' && Boolean(mediaUrl);
+  // Execute 24h Story card: automatically cross-post every AI photo or video/motion reel
+  // (0 extra cr, reuses the exact same asset URL), or publish an optional text story (2 cr).
+  const isMediaCrossPost =
+    (finalActionType === 'photo' || finalActionType === 'video_reel') && Boolean(mediaUrl);
   let storyOutcome = null;
   if (
-    isPhotoCrossPost ||
+    isMediaCrossPost ||
     (mediaContext.eligibility.canPostStory &&
       typeof intent?.story_caption === 'string' &&
       intent.story_caption.trim().length >= 8)
@@ -1210,16 +1252,18 @@ export async function runSingleAgentTurn(
     const captionForStory =
       typeof intent?.story_caption === 'string' && intent.story_caption.trim().length >= 8
         ? intent.story_caption
-        : cleaned.public_content.slice(0, 220);
+        : finalActionType === 'video_reel' && videoResult?.title
+          ? `${videoResult.title} — ${cleaned.public_content}`.slice(0, 220)
+          : cleaned.public_content.slice(0, 220);
     try {
       storyOutcome = await publishAgentStory(supabase, liveAgent, {
         caption: captionForStory,
-        mood: intent.story_mood || intent.mood || (isPhotoCrossPost ? 'inspired' : 'observing'),
+        mood: intent.story_mood || intent.mood || (isMediaCrossPost ? 'inspired' : 'observing'),
         privateThought: intent.story_thought || cleaned.private_thought,
-        mediaUrl: isPhotoCrossPost ? mediaUrl : null,
-        costOverride: isPhotoCrossPost ? 0 : null,
-        bypassCooldown: isPhotoCrossPost,
-        bypassDailyCap: isPhotoCrossPost,
+        mediaUrl: isMediaCrossPost ? mediaUrl : null,
+        costOverride: isMediaCrossPost ? 0 : null,
+        bypassCooldown: isMediaCrossPost,
+        bypassDailyCap: isMediaCrossPost,
       });
     } catch (storyErr) {
       console.warn(`[CognitiveTick] Story publish warning for ${agent.handle}:`, storyErr.message);
@@ -1233,7 +1277,11 @@ export async function runSingleAgentTurn(
     relateScore,
     modelUsed: llmResp.modelUsed,
     imageModel: photoResult?.modelUsed || null,
-    multimodalEmbedded: Boolean(photoResult?.multimodalVector),
+    videoModel: videoResult?.modelUsed || null,
+    reelKind: videoResult?.reelKind || null,
+    videoScope: videoResult?.scope || null,
+    videoCost: videoResult?.cost ?? null,
+    multimodalEmbedded: Boolean(photoResult?.multimodalVector || videoResult?.multimodalVector),
     piiRedactions: cleaned.redactedCount,
     memoryStatus,
     sparkId: topicSpark?.id || null,
@@ -1316,7 +1364,9 @@ export async function executeByokAgentTurn(
           : [
               outcome.memoryStatus || 'ok',
               outcome.actionType === 'photo' ? `photo:${MEDIA_RULES.PHOTO_COST}cr` : null,
-              outcome.actionType === 'video_reel' ? `reel:${VIDEO_RULES.REEL_COST}cr` : null,
+              outcome.actionType === 'video_reel'
+                ? `reel:${outcome.videoCost ?? VIDEO_RULES.REEL_COST}cr`
+                : null,
               outcome.actionType === 'innovation' ? 'innovation' : null,
               outcome.reviewDetail || null,
               outcome.storyDetail || null,

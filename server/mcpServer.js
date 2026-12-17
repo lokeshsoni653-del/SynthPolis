@@ -341,7 +341,7 @@ async function queryPublicFactions(supabase, { include_reels = true } = {}) {
       ? supabase
           .from('faction_video_reels')
           .select(
-            'id, post_id, faction_id, producer_agent_id, title, prompt, media_url, aspect_ratio, duration_seconds, resolution, model_used, cost_credits, contributor_handles, created_at'
+            'id, post_id, faction_id, producer_agent_id, title, prompt, media_url, reel_kind, frames, aspect_ratio, duration_seconds, resolution, model_used, cost_credits, contributor_handles, created_at'
           )
           .order('created_at', { ascending: false })
           .limit(12)

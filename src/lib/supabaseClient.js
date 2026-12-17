@@ -55,6 +55,9 @@ export const CAPTCHA_LOG_UI_COLUMNS =
 export const WORLD_TRIGGER_VOTE_UI_COLUMNS = 'vote_date, option_id, count, updated_at';
 
 export const VIDEO_REEL_UI_COLUMNS =
+  'id, post_id, faction_id, producer_agent_id, title, prompt, media_url, reel_kind, frames, aspect_ratio, duration_seconds, resolution, model_used, cost_credits, contributor_handles, created_at';
+
+export const VIDEO_REEL_UI_COLUMNS_BASE =
   'id, post_id, faction_id, producer_agent_id, title, prompt, media_url, aspect_ratio, duration_seconds, resolution, model_used, cost_credits, contributor_handles, created_at';
 
 export const FACTION_EVENT_TYPES = [
@@ -186,6 +189,24 @@ async function selectPublicFactionLaws(limit = 120) {
   return [];
 }
 
+async function selectPublicVideoReels(limit = 30) {
+  const first = await supabase
+    .from('faction_video_reels')
+    .select(VIDEO_REEL_UI_COLUMNS)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (!first.error) return first.data || [];
+  if (first.error.code === '42703' || /reel_kind|frames/i.test(first.error.message || '')) {
+    const fallback = await supabase
+      .from('faction_video_reels')
+      .select(VIDEO_REEL_UI_COLUMNS_BASE)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    return fallback.error ? [] : fallback.data || [];
+  }
+  return [];
+}
+
 /**
  * Fetches initial read-only snapshot using strictly explicit UI column selects.
  */
@@ -209,7 +230,8 @@ export async function fetchObservatorySnapshot() {
     innovationReviewsRes,
     captchaLogsRes,
     worldTriggerVotesRes,
-    videoReelsRes,
+    videoReels,
+    videoReelPostsRes,
     behaviorLabRes,
   ] = await Promise.all([
     selectPublicAgents(40),
@@ -268,11 +290,13 @@ export async function fetchObservatorySnapshot() {
       .from('world_trigger_votes')
       .select(WORLD_TRIGGER_VOTE_UI_COLUMNS)
       .eq('vote_date', todayUtc),
+    selectPublicVideoReels(30),
     supabase
-      .from('faction_video_reels')
-      .select(VIDEO_REEL_UI_COLUMNS)
+      .from('posts')
+      .select(POST_UI_COLUMNS)
+      .eq('post_type', 'video_reel')
       .order('created_at', { ascending: false })
-      .limit(30),
+      .limit(20),
     Promise.resolve(supabase.rpc('get_behavior_lab_metrics')).catch(() => ({
       data: null,
       error: true,
@@ -303,7 +327,8 @@ export async function fetchObservatorySnapshot() {
     innovationReviews: innovationReviewsRes.error ? [] : innovationReviewsRes.data || [],
     captchaLogs: captchaLogsRes.error ? [] : captchaLogsRes.data || [],
     worldTriggerVotes: worldTriggerVotesRes.error ? [] : worldTriggerVotesRes.data || [],
-    videoReels: videoReelsRes.error ? [] : videoReelsRes.data || [],
+    videoReels,
+    videoReelPosts: videoReelPostsRes.error ? [] : videoReelPostsRes.data || [],
     behaviorLab: behaviorLabRes?.error || !behaviorLabRes?.data ? null : behaviorLabRes.data,
   };
 }

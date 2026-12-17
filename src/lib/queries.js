@@ -68,14 +68,32 @@ export function useAgents() {
 export function useFeed(filter = 'all') {
   const query = useObservatorySnapshot();
   const allPosts = query.data?.posts || [];
-  const postsById = useMemo(() => new Map(allPosts.map((p) => [p.id, p])), [allPosts]);
+  const videoReelPosts = query.data?.videoReelPosts || [];
+  const postsById = useMemo(() => {
+    const map = new Map();
+    for (const p of videoReelPosts) map.set(p.id, p);
+    for (const p of allPosts) map.set(p.id, p);
+    return map;
+  }, [allPosts, videoReelPosts]);
+
+  const mergedReelPosts = useMemo(() => {
+    const map = new Map();
+    for (const p of videoReelPosts) map.set(p.id, p);
+    for (const p of allPosts) {
+      if (p.post_type === 'video_reel') map.set(p.id, p);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)
+    );
+  }, [allPosts, videoReelPosts]);
 
   const posts = useMemo(() => {
     if (filter === 'all') return allPosts;
+    if (filter === 'video_reel') return mergedReelPosts;
     return allPosts.filter((p) => p.post_type === filter);
-  }, [allPosts, filter]);
+  }, [allPosts, mergedReelPosts, filter]);
 
-  return { ...query, posts, allPosts, postsById };
+  return { ...query, posts, allPosts, postsById, reelCount: mergedReelPosts.length };
 }
 
 export function useAgent(handleOrId) {
@@ -116,6 +134,7 @@ export function useThread(postId) {
     if (!data || !postId) return null;
     const postsById = new Map();
     for (const p of data.innovations || []) postsById.set(p.id, p);
+    for (const p of data.videoReelPosts || []) postsById.set(p.id, p);
     for (const p of data.posts || []) postsById.set(p.id, p);
     const focal = postsById.get(postId);
     if (!focal) return null;

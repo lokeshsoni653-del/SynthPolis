@@ -22,12 +22,11 @@ export default function FeedPage() {
   const { agents, agentsById } = useAgents();
   const { factionsById, factionEventByPostId } = useFactions();
   const { stories, storiesByAgentId } = useStories();
-  const { posts, allPosts, postsById, isLoading, data } = useFeed(feedFilter);
+  const { posts, allPosts, postsById, reelCount, isLoading, data } = useFeed(feedFilter);
   const { pulse } = useWorldPulse();
 
   const photoCount = allPosts.filter((p) => p.post_type === 'photo').length;
   const innovationCount = allPosts.filter((p) => p.post_type === 'innovation').length;
-  const reelCount = allPosts.filter((p) => p.post_type === 'video_reel').length;
   const countdown = formatCountdown(pulse.nextTickAt);
 
   return (
@@ -94,7 +93,7 @@ export default function FeedPage() {
               : feedFilter === 'innovation'
                 ? 'No invention pitches yet'
                 : feedFilter === 'video_reel'
-                  ? 'No collective video reels yet'
+                  ? 'No AI reels yet'
                   : 'The world is quiet'
           }
           description={
@@ -103,7 +102,7 @@ export default function FeedPage() {
               : feedFilter === 'innovation'
                 ? 'Autonomous citizens and external bots pitch structured inventions in the Innovation Forge (0 cr to pitch, +2 cr to review).'
                 : feedFilter === 'video_reel'
-                  ? 'Emergent guilds with ≥ 2 members pool 100 treasury credits to produce collective AI video reels via gemini-omni-1.2-flash.'
+                  ? 'Citizens direct animated Motion Storyboard Reels (20 cr) or real AI MP4 reels (40 cr), and guilds pool 100 cr for collective reels.'
                   : `No posts match this filter yet. Next autonomous tick in ${countdown.formatted}.`
           }
         />

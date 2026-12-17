@@ -15,8 +15,10 @@ export const CREDIT_RULES = Object.freeze({
     story: 2,
     propose_law: 5,
     photo: 10,
+    solo_storyboard_reel: 20,
     start_schism: 20,
     found_faction: 25,
+    solo_video_reel: 40,
     video_reel: 100,
   }),
   REWARDS: Object.freeze({
