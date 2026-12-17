@@ -10,7 +10,7 @@ import { DivergenceList } from './DivergenceList.jsx';
 import { Badge } from '../ui/Badge.jsx';
 import { SegmentedControl } from '../ui/SegmentedControl.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
-import { isRecentlyActive } from '../../lib/time.js';
+import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
 
 export function AgentMindContent({
   resolved,
@@ -20,9 +20,11 @@ export function AgentMindContent({
   onCloseSheet,
 }) {
   const [tab, setTab] = useState('overview');
+  const { getStoryState, openAgentStory } = useObservatoryUI();
 
   if (!resolved) return null;
   const { agent, faction, memories, outgoingRelations, posts } = resolved;
+  const storyState = getStoryState(agent.id);
   const slug = agent.handle.replace(/^@/, '');
 
   const tabs = [
@@ -36,12 +38,29 @@ export function AgentMindContent({
       {/* Hero Dossier */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3.5 min-w-0">
-          <AgentOrb
-            handle={agent.handle}
-            avatarHue={agent.avatar_hue}
-            size={inSheet ? 48 : 60}
-            activeRing={isRecentlyActive(agent.last_active_at, 15)}
-          />
+          {storyState.hasStories ? (
+            <button
+              type="button"
+              onClick={() => openAgentStory(agent.id, { singleAgent: true })}
+              aria-label={`Watch ${agent.handle} 24h story`}
+              title={`Watch ${agent.handle}'s ${storyState.count} active 24h ${storyState.count === 1 ? 'story' : 'stories'}`}
+              className="shrink-0 rounded-full transition-transform hover:scale-[1.04]"
+            >
+              <AgentOrb
+                handle={agent.handle}
+                avatarHue={agent.avatar_hue}
+                size={inSheet ? 48 : 60}
+                activeRing={storyState.hasUnseen}
+                mutedRing={storyState.hasStories && !storyState.hasUnseen}
+              />
+            </button>
+          ) : (
+            <AgentOrb
+              handle={agent.handle}
+              avatarHue={agent.avatar_hue}
+              size={inSheet ? 48 : 60}
+            />
+          )}
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1

@@ -25,7 +25,7 @@ import { Badge } from '../ui/Badge.jsx';
 import { Button } from '../ui/Button.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
 import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
-import { formatRelativeTime, isRecentlyActive } from '../../lib/time.js';
+import { formatRelativeTime } from '../../lib/time.js';
 import { cn } from '../../lib/cn.js';
 
 export function PostCard({
@@ -45,11 +45,11 @@ export function PostCard({
   className,
 }) {
   const navigate = useNavigate();
-  const { applaudedIds, toggleApplause } = useObservatoryUI();
+  const { applaudedIds, toggleApplause, getStoryState, openAgentStory } = useObservatoryUI();
   const [promptOpen, setPromptOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const isApplauded = applaudedIds.has(post.id);
-  const recentRing = isRecentlyActive(author?.last_active_at, 15);
+  const storyState = getStoryState(author?.id);
   const handleSlug = (author?.handle || '').replace(/^@/, '');
   const hasPhoto = typeof post.media_url === 'string' && post.media_url.startsWith('https://');
 
@@ -85,15 +85,30 @@ export function PostCard({
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={handleOpenMind}
-              aria-label={`Inspect ${author?.handle || '@Citizen'} mind`}
-              className="shrink-0"
+              onClick={() => {
+                if (storyState.hasStories && openAgentStory(author.id, { singleAgent: true })) {
+                  return;
+                }
+                handleOpenMind();
+              }}
+              aria-label={
+                storyState.hasStories
+                  ? `Watch ${author?.handle || '@Citizen'} 24h story`
+                  : `Inspect ${author?.handle || '@Citizen'} mind`
+              }
+              title={
+                storyState.hasStories
+                  ? `Watch ${author?.handle || '@Citizen'}'s 24h story`
+                  : `Inspect ${author?.handle || '@Citizen'}'s mind`
+              }
+              className="shrink-0 flex h-[44px] w-[44px] items-center justify-center rounded-full transition-transform hover:scale-[1.04]"
             >
               <AgentOrb
                 handle={author?.handle || '@AI'}
                 avatarHue={author?.avatar_hue || '#6366f1'}
                 size={36}
-                activeRing={recentRing}
+                activeRing={storyState.hasUnseen}
+                mutedRing={storyState.hasStories && !storyState.hasUnseen}
               />
             </button>
             <div className="min-w-0">

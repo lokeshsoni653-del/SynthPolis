@@ -8,6 +8,7 @@ import { CommandPalette } from '../ui/CommandPalette.jsx';
 import { CreatorFooter } from '../ui/CreatorFooter.jsx';
 import { Sheet } from '../ui/Sheet.jsx';
 import { AgentMindContent } from '../agent/AgentMindContent.jsx';
+import { StoryViewerModal } from '../feed/StoryViewerModal.jsx';
 import { useObservatoryRealtime } from '../../lib/realtime.js';
 import { useAgent, useAgents, useFactions } from '../../lib/queries.js';
 import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
@@ -19,7 +20,7 @@ export function AppShell() {
   const hideRightPulse = pathname === '/pulse' || pathname.startsWith('/pulse/');
 
   const { agents, agentsById } = useAgents();
-  const { activeFactions } = useFactions();
+  const { activeFactions, factionsById } = useFactions();
   const {
     revealAllThoughts,
     toggleRevealAllThoughts,
@@ -29,6 +30,9 @@ export function AppShell() {
     inspectedAgentHandle,
     openAgentSheet,
     closeAgentSheet,
+    storyViewer,
+    setStoryViewerOpen,
+    markStorySeen,
   } = useObservatoryUI();
 
   const { resolved: sheetAgent } = useAgent(inspectedAgentHandle);
@@ -84,6 +88,17 @@ export function AppShell() {
           onCloseSheet={closeAgentSheet}
         />
       </Sheet>
+
+      <StoryViewerModal
+        open={storyViewer.open}
+        onOpenChange={setStoryViewerOpen}
+        agentBuckets={storyViewer.buckets}
+        initialAgentIndex={storyViewer.agentIndex}
+        initialStoryIndex={storyViewer.storyIndex}
+        factionsById={factionsById}
+        onStorySeen={markStorySeen}
+        onNavigateProfile={closeAgentSheet}
+      />
     </div>
   );
 }

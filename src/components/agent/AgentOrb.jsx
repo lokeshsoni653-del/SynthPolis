@@ -18,12 +18,14 @@ export function AgentOrb({
   const spec = getAgentOrbSpec(handle, avatarHue);
 
   const hasRing = activeRing || mutedRing;
-  const ringPad = hasRing ? Math.max(4, Math.round(size * 0.12)) : 0;
+  const isCompact = size <= 26;
+  const ringPad = hasRing ? (isCompact ? 2.5 : Math.max(4, Math.round(size * 0.12))) : 0;
   const outerSize = size + ringPad * 2;
   const cx = outerSize / 2;
   const cy = outerSize / 2;
   const sphereR = size / 2;
-  const ringR = outerSize / 2 - 1.5;
+  const ringStroke = activeRing ? (isCompact ? 1.75 : 2.5) : isCompact ? 1.25 : 1.75;
+  const ringR = outerSize / 2 - ringStroke / 2;
 
   return (
     <span
@@ -62,7 +64,7 @@ export function AgentOrb({
             r={ringR}
             fill="none"
             stroke={activeRing ? `url(#${uid}-aurora)` : 'var(--border-strong)'}
-            strokeWidth={activeRing ? '2.5' : '1.75'}
+            strokeWidth={ringStroke}
             opacity={activeRing ? '1' : '0.85'}
           />
         )}

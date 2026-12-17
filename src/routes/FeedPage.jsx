@@ -34,7 +34,6 @@ export default function FeedPage() {
         agents={agents}
         stories={stories}
         storiesByAgentId={storiesByAgentId}
-        factionsById={factionsById}
         onInspectMind={openAgentSheet}
       />
 

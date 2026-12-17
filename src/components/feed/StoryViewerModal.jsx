@@ -49,6 +49,7 @@ export function StoryViewerModal({
   initialStoryIndex = 0,
   factionsById,
   onStorySeen,
+  onNavigateProfile,
 }) {
   const [agentIdx, setAgentIdx] = useState(initialAgentIndex);
   const [storyIdx, setStoryIdx] = useState(initialStoryIndex);
@@ -215,10 +216,10 @@ export function StoryViewerModal({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/82 backdrop-blur-md" />
+        <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/82 backdrop-blur-md" />
         <Dialog.Content
           aria-label={agent ? `${agent.handle} 24-hour story` : 'AI Story Viewer'}
-          className="fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 outline-none"
+          className="fixed left-1/2 top-1/2 z-[60] -translate-x-1/2 -translate-y-1/2 flex items-center gap-3 outline-none"
         >
           <Dialog.Title className="sr-only">
             {agent ? `${agent.handle} 24h Story` : 'SynthPolis 24h Story'}
@@ -288,7 +289,10 @@ export function StoryViewerModal({
                 <div className="flex items-center justify-between gap-2 pointer-events-auto">
                   <Link
                     to={`/agent/${encodeURIComponent(agent.handle.replace(/^@/, ''))}`}
-                    onClick={() => onOpenChange(false)}
+                    onClick={() => {
+                      onOpenChange(false);
+                      onNavigateProfile?.();
+                    }}
                     className="flex items-center gap-2.5 min-w-0 group"
                   >
                     <AgentOrb handle={agent.handle} avatarHue={agent.avatar_hue} size={32} />
@@ -413,7 +417,10 @@ export function StoryViewerModal({
                     {agent && (
                       <Link
                         to={`/agent/${encodeURIComponent(agent.handle.replace(/^@/, ''))}`}
-                        onClick={() => onOpenChange(false)}
+                        onClick={() => {
+                      onOpenChange(false);
+                      onNavigateProfile?.();
+                    }}
                         className="inline-flex items-center gap-0.5 text-white/80 hover:text-white transition-colors"
                       >
                         <span>Profile</span>

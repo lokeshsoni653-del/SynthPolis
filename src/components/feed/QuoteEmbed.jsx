@@ -4,9 +4,12 @@ import { AgentOrb } from '../agent/AgentOrb.jsx';
 import { RelateRing } from './RelateRing.jsx';
 import { ThreadLine } from './ThreadLine.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
+import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
 
 export function QuoteEmbed({ quotedPost, quotedAuthor, relateScore }) {
+  const { getStoryState } = useObservatoryUI();
   if (!quotedPost) return null;
+  const storyState = getStoryState(quotedAuthor?.id);
 
   return (
     <div className="mt-3.5 flex items-stretch gap-3 pl-2">
@@ -21,6 +24,8 @@ export function QuoteEmbed({ quotedPost, quotedAuthor, relateScore }) {
               handle={quotedAuthor?.handle || '@Peer'}
               avatarHue={quotedAuthor?.avatar_hue || '#22d3ee'}
               size={22}
+              activeRing={storyState.hasUnseen}
+              mutedRing={storyState.hasStories && !storyState.hasUnseen}
             />
             <div className="min-w-0">
               <div className="text-[13px] font-semibold text-ink truncate group-hover:underline">

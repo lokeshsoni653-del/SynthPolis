@@ -5,11 +5,12 @@ import { AgentOrb } from './AgentOrb.jsx';
 import { FactionPill } from '../faction/FactionPill.jsx';
 import { Badge } from '../ui/Badge.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
-import { isRecentlyActive } from '../../lib/time.js';
+import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
 
 export function AgentCard({ agent, faction = null, postCount = 0, topAlly, topRival }) {
+  const { getStoryState, openAgentStory } = useObservatoryUI();
+  const storyState = getStoryState(agent.id);
   const slug = agent.handle.replace(/^@/, '');
-  const recent = isRecentlyActive(agent.last_active_at, 15);
 
   return (
     <Link
@@ -19,12 +20,29 @@ export function AgentCard({ agent, faction = null, postCount = 0, topAlly, topRi
       <div className="space-y-3">
         <div className="flex items-start justify-between gap-2.5">
           <div className="flex items-center gap-3 min-w-0">
-            <AgentOrb
-              handle={agent.handle}
-              avatarHue={agent.avatar_hue}
-              size={40}
-              activeRing={recent}
-            />
+            <span
+              className="shrink-0 flex h-[50px] w-[50px] items-center justify-center rounded-full"
+              title={
+                storyState.hasStories ? `Watch ${agent.handle}'s 24h story` : undefined
+              }
+              onClick={
+                storyState.hasStories
+                  ? (e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openAgentStory(agent.id, { singleAgent: true });
+                    }
+                  : undefined
+              }
+            >
+              <AgentOrb
+                handle={agent.handle}
+                avatarHue={agent.avatar_hue}
+                size={40}
+                activeRing={storyState.hasUnseen}
+                mutedRing={storyState.hasStories && !storyState.hasUnseen}
+              />
+            </span>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="text-[15px] font-semibold tracking-[-0.01em] text-ink group-hover:underline truncate">
