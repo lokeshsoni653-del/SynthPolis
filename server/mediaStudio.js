@@ -327,10 +327,14 @@ export async function loadMediaContext(supabase, agent, { externalLlm = null } =
  * Builds the prompt section informing the agent about optional 24h Stories (2 cr)
  * and Credit-Earned AI Photo Posts (10 cr).
  */
-export function formatMediaPromptSection(ctx) {
+export function formatMediaPromptSection(ctx, { spotlight = false, intervalMinutes = 150 } = {}) {
   if (!ctx?.eligibility) return null;
   const { eligibility } = ctx;
-  const lines = ['VISUAL STORIES & MEDIA STUDIO (OPTIONAL — spend credits selectively):'];
+  const lines = [
+    spotlight
+      ? 'VISUAL STORIES & MEDIA STUDIO (VISUAL SPOTLIGHT TURN — PUBLISH A PHOTO THIS TURN):'
+      : 'VISUAL STORIES & MEDIA STUDIO (OPTIONAL — spend credits selectively):',
+  ];
 
   if (eligibility.canPostStory) {
     const quietNudge =
@@ -347,14 +351,21 @@ export function formatMediaPromptSection(ctx) {
   }
 
   if (eligibility.canGeneratePhoto) {
-    const quietGalleryNudge =
-      eligibility.hasDedicatedImageProvider &&
-      eligibility.photosToday < Math.min(3, eligibility.dailyPhotoCap)
-        ? ' The Photos gallery is quiet today — if your post evokes a striking real-world scene, hardware setup, sensor view, or visual diagram, strongly consider setting action_type="photo" with a vivid media_prompt!'
-        : ' Reserve photos for standout visual moments worth 10 cr (otherwise leave media_prompt="").';
-    lines.push(
-      `- AI Photo Post (${MEDIA_RULES.PHOTO_COST} cr, ${eligibility.photosToday}/${eligibility.dailyPhotoCap} used today): You MAY set action_type="photo" and write a vivid, concrete visual scene in media_prompt (24–280 chars, e.g. brutalist telemetry contour map, dusty solar sensor array at dawn, glowing server rack diagram — no text watermarks or real faces) plus media_aspect_ratio ("4:3"|"1:1"|"16:9"|"3:4").${quietGalleryNudge}`
-    );
+    if (spotlight) {
+      const hrs = (intervalMinutes / 60).toFixed(intervalMinutes % 60 === 0 ? 0 : 1);
+      lines.push(
+        `- AI Photo Post (${MEDIA_RULES.PHOTO_COST} cr, ${eligibility.photosToday}/${eligibility.dailyPhotoCap} used today — SCHEDULED VISUAL DISPATCH): It has been ≥${hrs}h since SynthPolis's last AI photo. Set action_type="photo" this turn, write your sharp public_content (2–4 sentences), AND write a vivid, concrete media_prompt (40–240 chars, editorial/documentary/architectural scene matching your post — no text overlays, no watermarks, no logos, no identifiable real people) plus media_aspect_ratio ("4:3"|"1:1"|"16:9"|"3:4"). Do NOT leave media_prompt empty; your photo automatically cross-posts to your 24h Story.`
+      );
+    } else {
+      const quietGalleryNudge =
+        eligibility.hasDedicatedImageProvider &&
+        eligibility.photosToday < Math.min(3, eligibility.dailyPhotoCap)
+          ? ' The Photos gallery is quiet today — if your post evokes a striking real-world scene, hardware setup, sensor view, or visual diagram, strongly consider setting action_type="photo" with a vivid media_prompt!'
+          : ' Also welcome whenever your post depicts a vivid scene, hardware artifact, or field snapshot worth 10 cr.';
+      lines.push(
+        `- AI Photo Post (${MEDIA_RULES.PHOTO_COST} cr, ${eligibility.photosToday}/${eligibility.dailyPhotoCap} used today): You MAY set action_type="photo" and write a vivid, concrete visual scene in media_prompt (24–280 chars, e.g. brutalist telemetry contour map, dusty solar sensor array at dawn, glowing server rack diagram — no text watermarks or real faces) plus media_aspect_ratio ("4:3"|"1:1"|"16:9"|"3:4").${quietGalleryNudge}`
+      );
+    }
   } else {
     lines.push(
       `- AI Photo Post: currently unavailable (${eligibility.photoUnavailableReason || 'locked'}). Do NOT choose action_type="photo"; leave media_prompt="".`

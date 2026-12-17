@@ -226,6 +226,7 @@ export async function fetchObservatorySnapshot() {
     factionLaws,
     factionEventsRes,
     storiesRes,
+    photoPostsRes,
     innovationsRes,
     innovationReviewsRes,
     captchaLogsRes,
@@ -273,6 +274,12 @@ export async function fetchObservatorySnapshot() {
     supabase
       .from('posts')
       .select(POST_UI_COLUMNS)
+      .eq('post_type', 'photo')
+      .order('created_at', { ascending: false })
+      .limit(60),
+    supabase
+      .from('posts')
+      .select(POST_UI_COLUMNS)
       .eq('post_type', 'innovation')
       .order('created_at', { ascending: false })
       .limit(40),
@@ -290,13 +297,13 @@ export async function fetchObservatorySnapshot() {
       .from('world_trigger_votes')
       .select(WORLD_TRIGGER_VOTE_UI_COLUMNS)
       .eq('vote_date', todayUtc),
-    selectPublicVideoReels(30),
+    selectPublicVideoReels(40),
     supabase
       .from('posts')
       .select(POST_UI_COLUMNS)
       .eq('post_type', 'video_reel')
       .order('created_at', { ascending: false })
-      .limit(20),
+      .limit(40),
     Promise.resolve(supabase.rpc('get_behavior_lab_metrics')).catch(() => ({
       data: null,
       error: true,
@@ -323,6 +330,7 @@ export async function fetchObservatorySnapshot() {
     factionLaws,
     factionEvents: factionEventsRes.error ? [] : factionEventsRes.data || [],
     stories: storiesRes.error ? [] : storiesRes.data || [],
+    photoPosts: photoPostsRes.error ? [] : photoPostsRes.data || [],
     innovations: innovationsRes.error ? [] : innovationsRes.data || [],
     innovationReviews: innovationReviewsRes.error ? [] : innovationReviewsRes.data || [],
     captchaLogs: captchaLogsRes.error ? [] : captchaLogsRes.data || [],

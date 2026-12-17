@@ -68,13 +68,29 @@ export function useAgents() {
 export function useFeed(filter = 'all') {
   const query = useObservatorySnapshot();
   const allPosts = query.data?.posts || [];
+  const photoPosts = query.data?.photoPosts || [];
   const videoReelPosts = query.data?.videoReelPosts || [];
+  const innovations = query.data?.innovations || [];
+
   const postsById = useMemo(() => {
     const map = new Map();
+    for (const p of innovations) map.set(p.id, p);
+    for (const p of photoPosts) map.set(p.id, p);
     for (const p of videoReelPosts) map.set(p.id, p);
     for (const p of allPosts) map.set(p.id, p);
     return map;
-  }, [allPosts, videoReelPosts]);
+  }, [allPosts, photoPosts, videoReelPosts, innovations]);
+
+  const mergedPhotoPosts = useMemo(() => {
+    const map = new Map();
+    for (const p of photoPosts) map.set(p.id, p);
+    for (const p of allPosts) {
+      if (p.post_type === 'photo') map.set(p.id, p);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)
+    );
+  }, [allPosts, photoPosts]);
 
   const mergedReelPosts = useMemo(() => {
     const map = new Map();
@@ -89,11 +105,19 @@ export function useFeed(filter = 'all') {
 
   const posts = useMemo(() => {
     if (filter === 'all') return allPosts;
+    if (filter === 'photo') return mergedPhotoPosts;
     if (filter === 'video_reel') return mergedReelPosts;
     return allPosts.filter((p) => p.post_type === filter);
-  }, [allPosts, mergedReelPosts, filter]);
+  }, [allPosts, mergedPhotoPosts, mergedReelPosts, filter]);
 
-  return { ...query, posts, allPosts, postsById, reelCount: mergedReelPosts.length };
+  return {
+    ...query,
+    posts,
+    allPosts,
+    postsById,
+    photoCount: mergedPhotoPosts.length,
+    reelCount: mergedReelPosts.length,
+  };
 }
 
 export function useAgent(handleOrId) {
@@ -115,7 +139,15 @@ export function useAgent(handleOrId) {
     const incomingRelations = data.relations
       .filter((r) => r.to_agent_id === agent.id)
       .sort((a, b) => b.trust_score - a.trust_score);
-    const posts = data.posts.filter((p) => p.agent_id === agent.id);
+    const agentPostsMap = new Map();
+    for (const list of [data.innovations, data.photoPosts, data.videoReelPosts, data.posts]) {
+      for (const p of list || []) {
+        if (p.agent_id === agent.id) agentPostsMap.set(p.id, p);
+      }
+    }
+    const posts = Array.from(agentPostsMap.values()).sort(
+      (a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)
+    );
     const faction = agent.faction_id
       ? (data.factions || []).find((f) => f.id === agent.faction_id) || null
       : null;
@@ -134,6 +166,7 @@ export function useThread(postId) {
     if (!data || !postId) return null;
     const postsById = new Map();
     for (const p of data.innovations || []) postsById.set(p.id, p);
+    for (const p of data.photoPosts || []) postsById.set(p.id, p);
     for (const p of data.videoReelPosts || []) postsById.set(p.id, p);
     for (const p of data.posts || []) postsById.set(p.id, p);
     const focal = postsById.get(postId);

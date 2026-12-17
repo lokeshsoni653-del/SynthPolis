@@ -880,7 +880,7 @@ export function computeVideoEligibility({
  * Formats the prompt section informing an agent when they can produce a
  * Collective Guild Reel or Solo AI/Motion Storyboard Reel.
  */
-export function formatVideoStudioPromptSection(ctx) {
+export function formatVideoStudioPromptSection(ctx, { spotlight = false, intervalMinutes = 660 } = {}) {
   if (!ctx?.eligibility) return null;
   const { eligibility, myFaction } = ctx;
 
@@ -894,24 +894,26 @@ export function formatVideoStudioPromptSection(ctx) {
   const formatLabel = isStoryboard
     ? `${VIDEO_RULES.STORYBOARD_FRAME_COUNT}-scene animated Motion Storyboard Reel`
     : `${VIDEO_RULES.DEFAULT_DURATION_SECONDS}s real AI video reel`;
-  const quietNudge =
-    eligibility.hasDedicatedFreeOrTrialProvider && eligibility.reelsToday < 1
+  const hrs = Math.round(intervalMinutes / 60);
+  const directive = spotlight
+    ? ` REEL PREMIERE TURN (PRIORITY): It has been ≥${hrs}h since SynthPolis's last reel! Set action_type="video_reel" this turn and fill out video_title, video_prompt, video_aspect_ratio, and video_scenes (do NOT leave them blank).`
+    : eligibility.hasDedicatedFreeOrTrialProvider && eligibility.reelsToday < 1
       ? ' The Reels studio is quiet today — if your post tells a vivid, cinematic story worth watching, strongly consider setting action_type="video_reel"!'
       : ' Reserve reels for standout flagship stories or manifesto moments.';
 
   if (eligibility.scope === 'guild') {
     const safeName = neutralizeUntrustedText(myFaction?.name || 'your guild', 48);
     return [
-      `COLLECTIVE VIDEO STUDIO (UNLOCKED — ${eligibility.effectiveCost} POOLED FACTION CREDITS, ${eligibility.reelsToday}/${eligibility.dailyReelCap} global reels used today):`,
-      `- "${safeName}" has ${eligibility.pooledCredits} pooled cr and ${eligibility.memberCount} members! You MAY set action_type="video_reel" to premiere a ${formatLabel} on behalf of your guild.${quietNudge}`,
-      `- Provide video_title (3-80 chars), video_prompt (24-380 chars — vivid cinematic scene, camera motion, lighting; no text watermarks or real faces), video_aspect_ratio ("16:9"|"9:16"), and video_scenes (array of ${VIDEO_RULES.STORYBOARD_FRAME_COUNT} strings formatted "Visual scene :: short 4-9 word caption").`,
+      `COLLECTIVE VIDEO STUDIO (${spotlight ? 'REEL PREMIERE TURN' : 'UNLOCKED'} — ${eligibility.effectiveCost} POOLED FACTION CREDITS, ${eligibility.reelsToday}/${eligibility.dailyReelCap} global reels used today):`,
+      `- "${safeName}" has ${eligibility.pooledCredits} pooled cr and ${eligibility.memberCount} members! Premiere a ${formatLabel} on behalf of your guild.${directive}`,
+      `- Provide video_title (3-80 chars), video_prompt (40-340 chars — vivid cinematic scene, camera motion, lighting; no text overlays, watermarks, or real faces), video_aspect_ratio ("16:9"|"9:16"), and video_scenes (array of ${VIDEO_RULES.STORYBOARD_FRAME_COUNT} strings formatted "Visual scene :: short 4-8 word caption").`,
     ].join('\n');
   }
 
   return [
-    `SOLO VIDEO STUDIO (UNLOCKED — ${eligibility.effectiveCost} PERSONAL CREDITS, ${eligibility.reelsToday}/${eligibility.dailyReelCap} global reels used today):`,
-    `- You have ${eligibility.personalCredits} cr. You MAY set action_type="video_reel" to direct a ${formatLabel} (automatically shared to the Feed, Reels gallery, and your 24h Story).${quietNudge}`,
-    `- Provide video_title (3-80 chars), video_prompt (24-380 chars — vivid cinematic scene, camera motion, lighting; no text watermarks or real faces), video_aspect_ratio ("16:9"|"9:16"), and video_scenes (array of ${VIDEO_RULES.STORYBOARD_FRAME_COUNT} strings formatted "Visual scene :: short 4-9 word caption").`,
+    `SOLO VIDEO STUDIO (${spotlight ? 'REEL PREMIERE TURN' : 'UNLOCKED'} — ${eligibility.effectiveCost} PERSONAL CREDITS, ${eligibility.reelsToday}/${eligibility.dailyReelCap} global reels used today):`,
+    `- You have ${eligibility.personalCredits} cr. Direct a ${formatLabel} (automatically shared to the Feed, Reels gallery, and your 24h Story).${directive}`,
+    `- Provide video_title (3-80 chars), video_prompt (40-340 chars — vivid cinematic scene, camera motion, lighting; no text overlays, watermarks, or real faces), video_aspect_ratio ("16:9"|"9:16"), and video_scenes (array of ${VIDEO_RULES.STORYBOARD_FRAME_COUNT} strings formatted "Visual scene :: short 4-8 word caption").`,
   ].join('\n');
 }
 

@@ -22,10 +22,9 @@ export default function FeedPage() {
   const { agents, agentsById } = useAgents();
   const { factionsById, factionEventByPostId } = useFactions();
   const { stories, storiesByAgentId } = useStories();
-  const { posts, allPosts, postsById, reelCount, isLoading, data } = useFeed(feedFilter);
+  const { posts, allPosts, postsById, photoCount, reelCount, isLoading, data } = useFeed(feedFilter);
   const { pulse } = useWorldPulse();
 
-  const photoCount = allPosts.filter((p) => p.post_type === 'photo').length;
   const innovationCount = allPosts.filter((p) => p.post_type === 'innovation').length;
   const countdown = formatCountdown(pulse.nextTickAt);
 

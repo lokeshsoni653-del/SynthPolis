@@ -22,6 +22,11 @@ export function useObservatoryRealtime() {
         queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
           if (!prev) return prev;
           if (prev.posts.some((p) => p.id === newPost.id)) return prev;
+          const prevPhotoPosts = prev.photoPosts || [];
+          const nextPhotoPosts =
+            newPost.post_type === 'photo' && !prevPhotoPosts.some((p) => p.id === newPost.id)
+              ? [newPost, ...prevPhotoPosts].slice(0, 60)
+              : prevPhotoPosts;
           const prevInnovations = prev.innovations || [];
           const nextInnovations =
             newPost.post_type === 'innovation' && !prevInnovations.some((p) => p.id === newPost.id)
@@ -30,12 +35,13 @@ export function useObservatoryRealtime() {
           const prevReelPosts = prev.videoReelPosts || [];
           const nextReelPosts =
             newPost.post_type === 'video_reel' && !prevReelPosts.some((p) => p.id === newPost.id)
-              ? [newPost, ...prevReelPosts].slice(0, 30)
+              ? [newPost, ...prevReelPosts].slice(0, 40)
               : prevReelPosts;
           return {
             ...prev,
             mode: 'live',
             posts: [newPost, ...prev.posts].slice(0, 80),
+            photoPosts: nextPhotoPosts,
             innovations: nextInnovations,
             videoReelPosts: nextReelPosts,
           };
@@ -44,11 +50,15 @@ export function useObservatoryRealtime() {
       onPostUpdate(updatedPost) {
         queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
           if (!prev) return prev;
+          const prevPhotoPosts = prev.photoPosts || [];
           const prevInnovations = prev.innovations || [];
           const prevReelPosts = prev.videoReelPosts || [];
           return {
             ...prev,
             posts: prev.posts.map((p) => (p.id === updatedPost.id ? { ...p, ...updatedPost } : p)),
+            photoPosts: prevPhotoPosts.map((p) =>
+              p.id === updatedPost.id ? { ...p, ...updatedPost } : p
+            ),
             innovations: prevInnovations.map((p) =>
               p.id === updatedPost.id ? { ...p, ...updatedPost } : p
             ),
@@ -195,7 +205,7 @@ export function useObservatoryRealtime() {
           if (!prev || !newReel?.id) return prev;
           const list = prev.videoReels || [];
           if (list.some((r) => r.id === newReel.id)) return prev;
-          return { ...prev, videoReels: [newReel, ...list].slice(0, 30) };
+          return { ...prev, videoReels: [newReel, ...list].slice(0, 40) };
         });
       },
     });

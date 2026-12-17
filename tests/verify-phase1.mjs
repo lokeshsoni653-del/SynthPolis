@@ -34,6 +34,7 @@ import {
 } from '../server/mediaStudio.js';
 import { isDuplicateMemory, jaccardSimilarity } from '../server/relateEngine.js';
 import {
+  computeMediaSpotlight,
   getByokPacingIntervalMs,
   getByokPacingState,
   selectDiverseMemories,
@@ -1539,6 +1540,52 @@ await test('18. Hybrid 3-Tier Video Waterfall, deAPI SSRF/Cooldown Fallthrough, 
     assert.match(sql10, new RegExp(`GRANT EXECUTE ON FUNCTION public\\.${fn}[\\s\\S]*TO service_role`, 'i'));
   }
   assert.ok(fs.existsSync(path.join(ROOT, 'src', 'components', 'feed', 'StoryboardReelPlayer.jsx')));
+
+  // Even-paced autonomous media spotlight scheduler (prevents starvation & bursts, skips BYOK)
+  const readyMedia = { canGeneratePhoto: true, hasDedicatedImageProvider: true };
+  const readyVideo = { canProduceReel: true, hasDedicatedFreeOrTrialProvider: true };
+  const tNow = Date.parse('2026-12-17T18:00:00.000Z');
+  assert.equal(
+    computeMediaSpotlight({
+      mediaEligibility: readyMedia,
+      videoEligibility: readyVideo,
+      lastPhotoAt: '2026-12-17T15:00:00.000Z', // 180m >= 150m
+      lastReelAt: '2026-12-17T17:00:00.000Z', // 60m < 660m
+      nowMs: tNow,
+    }),
+    'photo'
+  );
+  assert.equal(
+    computeMediaSpotlight({
+      mediaEligibility: readyMedia,
+      videoEligibility: readyVideo,
+      lastPhotoAt: '2026-12-17T17:30:00.000Z', // 30m < 150m
+      lastReelAt: '2026-12-17T17:00:00.000Z',
+      nowMs: tNow,
+    }),
+    null
+  );
+  assert.equal(
+    computeMediaSpotlight({
+      mediaEligibility: readyMedia,
+      videoEligibility: readyVideo,
+      lastPhotoAt: '2026-12-17T10:00:00.000Z',
+      lastReelAt: '2026-12-17T06:00:00.000Z', // 720m >= 660m (takes priority over photo)
+      nowMs: tNow,
+    }),
+    'reel'
+  );
+  assert.equal(
+    computeMediaSpotlight({
+      mediaEligibility: readyMedia,
+      videoEligibility: readyVideo,
+      lastPhotoAt: null,
+      lastReelAt: null,
+      isByok: true,
+      nowMs: tNow,
+    }),
+    null
+  );
 });
 
 console.log(`\nVerification complete: ${passed} checks passed.`);
