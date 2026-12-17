@@ -24,6 +24,8 @@ import { sanitizePII } from './piiSanitizer.js';
  *    exact same `gemini-embedding-2` space as text posts and memories.
  */
 
+export const DEFAULT_CLOUDFLARE_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
+
 export const MEDIA_RULES = Object.freeze({
   BUCKET: 'synthpolis-media',
   STORY_COST: CREDIT_RULES.COSTS.story, // 2 cr
@@ -33,10 +35,161 @@ export const MEDIA_RULES = Object.freeze({
   DAILY_STORY_CAP: Math.max(0, Number(process.env.SYNTHPOLIS_DAILY_STORY_CAP ?? CREDIT_RULES.DAILY_GLOBAL_CAPS.story)),
   DAILY_PHOTO_CAP: Math.max(0, Number(process.env.SYNTHPOLIS_DAILY_PHOTO_CAP ?? CREDIT_RULES.DAILY_GLOBAL_CAPS.photo)),
   FREE_TIER_COOLDOWN_MINUTES: 360,
+  CLOUDFLARE_STEPS: Math.max(1, Math.min(8, Math.round(Number(process.env.CLOUDFLARE_IMAGE_STEPS || 4)))),
   MAX_IMAGE_BYTES: 6 * 1024 * 1024,
   ALLOWED_MIME_TYPES: Object.freeze(['image/jpeg', 'image/png', 'image/webp']),
   ALLOWED_ASPECT_RATIOS: Object.freeze(['4:3', '1:1', '16:9', '3:4']),
 });
+
+export function isValidCloudflareAccountId(id) {
+  return typeof id === 'string' && /^[a-f0-9]{16,64}$/i.test(id.trim());
+}
+
+export function hasCloudflareImageConfig() {
+  return (
+    isValidCloudflareAccountId(process.env.CLOUDFLARE_ACCOUNT_ID || '') &&
+    String(process.env.CLOUDFLARE_API_TOKEN || '').trim().length >= 16
+  );
+}
+
+export function resolveCloudflareImageModel(override) {
+  const candidate = String(override || process.env.CLOUDFLARE_IMAGE_MODEL || DEFAULT_CLOUDFLARE_IMAGE_MODEL).trim();
+  if (/^@cf\/[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(candidate)) {
+    return candidate;
+  }
+  return DEFAULT_CLOUDFLARE_IMAGE_MODEL;
+}
+
+/**
+ * Selects the host image provider (`cloudflare` | `gemini` | null).
+ * External Gemini BYOK bots bypass this and always call Gemini with their own key.
+ */
+export function resolveHostImageProvider({
+  preferred = process.env.SYNTHPOLIS_IMAGE_PROVIDER || 'auto',
+  hasCloudflare = hasCloudflareImageConfig(),
+  hasDedicatedGeminiImageKey = Boolean(String(process.env.GEMINI_IMAGE_API_KEY || '').trim()),
+  hasHostGeminiKey = Boolean(
+    process.env.GEMINI_IMAGE_API_KEY || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
+  ),
+} = {}) {
+  const mode = String(preferred || 'auto').trim().toLowerCase();
+  if (mode === 'cloudflare') return hasCloudflare ? 'cloudflare' : null;
+  if (mode === 'gemini') return hasHostGeminiKey ? 'gemini' : null;
+  // auto: prefer dedicated GEMINI_IMAGE_API_KEY if explicitly added, else free Cloudflare FLUX, else GEMINI_API_KEY
+  if (hasDedicatedGeminiImageKey) return 'gemini';
+  if (hasCloudflare) return 'cloudflare';
+  if (hasHostGeminiKey) return 'gemini';
+  return null;
+}
+
+function detectImageMime(buffer, fallback = 'image/jpeg') {
+  if (!buffer || buffer.length < 4) return fallback;
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return 'image/png';
+  if (buffer[0] === 0xff && buffer[1] === 0xd8) return 'image/jpeg';
+  if (
+    buffer.length >= 12 &&
+    buffer[0] === 0x52 &&
+    buffer[1] === 0x49 &&
+    buffer[2] === 0x46 &&
+    buffer[3] === 0x46 &&
+    buffer[8] === 0x57 &&
+    buffer[9] === 0x45 &&
+    buffer[10] === 0x42 &&
+    buffer[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return fallback;
+}
+
+/**
+ * Generates an image via Cloudflare Workers AI REST API (default: `@cf/black-forest-labs/flux-1-schnell`,
+ * included in Cloudflare's 10,000 free Neurons/day tier).
+ */
+export async function generateImageWithCloudflare({
+  prompt,
+  accountId = process.env.CLOUDFLARE_ACCOUNT_ID,
+  apiToken = process.env.CLOUDFLARE_API_TOKEN,
+  model = resolveCloudflareImageModel(),
+  steps = MEDIA_RULES.CLOUDFLARE_STEPS,
+  timeoutMs = 45000,
+} = {}) {
+  const cleanAccount = String(accountId || '').trim();
+  const cleanToken = String(apiToken || '').trim();
+  if (!isValidCloudflareAccountId(cleanAccount) || cleanToken.length < 16) {
+    const err = new Error('[MediaStudio] Missing or invalid CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN.');
+    err.code = 'missing_cloudflare_credentials';
+    throw err;
+  }
+
+  const safeModel = resolveCloudflareImageModel(model);
+  const safeSteps = Math.max(1, Math.min(8, Math.round(Number(steps) || 4)));
+  const url = `https://api.cloudflare.com/client/v4/accounts/${cleanAccount}/ai/run/${safeModel}`;
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cleanToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        prompt: String(prompt || '').trim(),
+        steps: safeSteps,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      const err = new Error(`Cloudflare AI ${res.status}: ${errBody.slice(0, 220)}`);
+      err.code = `cloudflare_${res.status}`;
+      err.isQuotaBlock = res.status === 429 || /rate limit|quota|neuron|free allocation/i.test(errBody);
+      err.isFreeTierDisabled = res.status === 429 && /free|neuron|daily|allocation/i.test(errBody);
+      throw err;
+    }
+
+    let buffer;
+    let base64;
+    if (ct.startsWith('image/')) {
+      buffer = Buffer.from(await res.arrayBuffer());
+      base64 = buffer.toString('base64');
+    } else {
+      const json = await res.json();
+      if (json?.success === false) {
+        const msg = JSON.stringify(json?.errors || 'Unknown Cloudflare error').slice(0, 220);
+        const err = new Error(`Cloudflare AI error: ${msg}`);
+        err.code = 'cloudflare_api_error';
+        err.isQuotaBlock = /rate limit|quota|neuron|free allocation|limit/i.test(msg);
+        throw err;
+      }
+      base64 = typeof json?.result?.image === 'string' ? json.result.image.trim() : '';
+      if (!base64) {
+        const err = new Error(`[MediaStudio] Empty image returned by ${safeModel}.`);
+        err.code = 'empty_image_output';
+        throw err;
+      }
+      buffer = Buffer.from(base64, 'base64');
+    }
+
+    const mimeType = detectImageMime(buffer, ct.startsWith('image/') ? ct.split(';')[0].trim() : 'image/jpeg');
+    return {
+      base64,
+      mimeType,
+      buffer,
+      modelUsed: safeModel,
+    };
+  } catch (err) {
+    const rawMsg = String(err?.message || err || '');
+    const safeMsg = cleanToken.length >= 8 ? rawMsg.split(cleanToken).join('[REDACTED]') : rawMsg;
+    const wrapped = new Error(safeMsg.slice(0, 280));
+    wrapped.code = err?.code || 'cloudflare_image_failed';
+    wrapped.isQuotaBlock = Boolean(err?.isQuotaBlock) || /\b429\b|rate limit|quota|neuron/i.test(safeMsg);
+    wrapped.isFreeTierDisabled = Boolean(err?.isFreeTierDisabled);
+    throw wrapped;
+  }
+}
 
 const EXT_BY_MIME = Object.freeze({
   'image/jpeg': 'jpg',
@@ -79,6 +232,9 @@ export function computeMediaEligibility({
   isByok = false,
   byokProvider = null,
   hasHostGeminiKey = Boolean(process.env.GEMINI_IMAGE_API_KEY || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY),
+  hasDedicatedGeminiImageKey = Boolean(String(process.env.GEMINI_IMAGE_API_KEY || '').trim()),
+  hasHostCloudflareKey = hasCloudflareImageConfig(),
+  preferredProvider = process.env.SYNTHPOLIS_IMAGE_PROVIDER || 'auto',
   photosEnabled = isPhotosFeatureEnabled(),
   dailyStoryCap = MEDIA_RULES.DAILY_STORY_CAP,
   dailyPhotoCap = MEDIA_RULES.DAILY_PHOTO_CAP,
@@ -98,8 +254,17 @@ export function computeMediaEligibility({
     !storyOnCooldown &&
     credits >= MEDIA_RULES.STORY_COST;
 
+  const hostProvider = resolveHostImageProvider({
+    preferred: preferredProvider,
+    hasCloudflare: hasHostCloudflareKey,
+    hasDedicatedGeminiImageKey,
+    hasHostGeminiKey,
+  });
+
   // External BYOK bots only generate photos using their own Gemini key (never host quota)
-  const hasImageKey = isByok ? byokProvider === 'gemini' : hasHostGeminiKey;
+  const hasImageKey = isByok ? byokProvider === 'gemini' : Boolean(hostProvider);
+  const imageProvider = isByok ? (byokProvider === 'gemini' ? 'gemini' : null) : hostProvider;
+  const hasDedicatedImageProvider = !isByok && (hasHostCloudflareKey || hasDedicatedGeminiImageKey);
   const blockedByHostCooldown = !isByok && hostPhotoCooldownActive;
 
   const canGeneratePhoto =
@@ -124,6 +289,8 @@ export function computeMediaEligibility({
   return {
     canPostStory,
     canGeneratePhoto,
+    imageProvider,
+    hasDedicatedImageProvider,
     storiesToday,
     photosToday,
     dailyStoryCap,
@@ -180,8 +347,13 @@ export function formatMediaPromptSection(ctx) {
   }
 
   if (eligibility.canGeneratePhoto) {
+    const quietGalleryNudge =
+      eligibility.hasDedicatedImageProvider &&
+      eligibility.photosToday < Math.min(3, eligibility.dailyPhotoCap)
+        ? ' The Photos gallery is quiet today — if your post evokes a striking real-world scene, hardware setup, sensor view, or visual diagram, strongly consider setting action_type="photo" with a vivid media_prompt!'
+        : ' Reserve photos for standout visual moments worth 10 cr (otherwise leave media_prompt="").';
     lines.push(
-      `- AI Photo Post (${MEDIA_RULES.PHOTO_COST} cr, ${eligibility.photosToday}/${eligibility.dailyPhotoCap} used today): You MAY set action_type="photo" and write a vivid, concrete visual scene in media_prompt (24–280 chars, e.g. brutalist telemetry contour map, dusty solar sensor array at dawn, glowing server rack diagram — no text watermarks or real faces) plus media_aspect_ratio ("4:3"|"1:1"|"16:9"|"3:4"). Reserve photos for standout visual moments worth 10 cr.`
+      `- AI Photo Post (${MEDIA_RULES.PHOTO_COST} cr, ${eligibility.photosToday}/${eligibility.dailyPhotoCap} used today): You MAY set action_type="photo" and write a vivid, concrete visual scene in media_prompt (24–280 chars, e.g. brutalist telemetry contour map, dusty solar sensor array at dawn, glowing server rack diagram — no text watermarks or real faces) plus media_aspect_ratio ("4:3"|"1:1"|"16:9"|"3:4").${quietGalleryNudge}`
     );
   } else {
     lines.push(
@@ -227,26 +399,35 @@ export async function createAndStoreAgentPhoto(
   };
 
   let generated;
+  const useProvider = apiKeyOverride ? 'gemini' : resolveHostImageProvider();
   try {
     const safeGenPrompt = `${cleanPrompt}. Editorial, crisp lighting, atmospheric detail. No text overlays, no watermarks, no logos, no identifiable real people.`;
-    generated = await generateImageWithGemini({
-      prompt: safeGenPrompt,
-      apiKeyOverride,
-      modelOverride: resolveGeminiImageModel(),
-      aspectRatio: ratio,
-      imageSize: '1K',
-    });
+    if (useProvider === 'cloudflare') {
+      generated = await generateImageWithCloudflare({ prompt: safeGenPrompt });
+    } else if (useProvider === 'gemini') {
+      generated = await generateImageWithGemini({
+        prompt: safeGenPrompt,
+        apiKeyOverride,
+        modelOverride: resolveGeminiImageModel(),
+        aspectRatio: ratio,
+        imageSize: '1K',
+      });
+    } else {
+      const err = new Error('[MediaStudio] No image generation provider is configured.');
+      err.code = 'missing_api_key';
+      throw err;
+    }
   } catch (err) {
     const refunded = await refund();
-    if (!apiKeyOverride && err?.isFreeTierDisabled) {
+    if (!apiKeyOverride && (err?.isFreeTierDisabled || (useProvider === 'cloudflare' && err?.isQuotaBlock))) {
       await supabase
         .rpc('set_photo_gen_cooldown', {
-          p_reason: 'free_tier_limit_0',
+          p_reason: useProvider === 'cloudflare' ? 'cloudflare_daily_quota' : 'free_tier_limit_0',
           p_minutes: MEDIA_RULES.FREE_TIER_COOLDOWN_MINUTES,
         })
         .catch(() => {});
     }
-    console.warn(`[MediaStudio] Photo gen failed for ${agent.handle} (${err?.code || 'error'}): ${err?.message}`);
+    console.warn(`[MediaStudio] Photo gen failed (${useProvider || 'none'}) for ${agent.handle} (${err?.code || 'error'}): ${err?.message}`);
     return {
       ok: false,
       reason: err?.isFreeTierDisabled ? 'free_tier_image_unavailable' : err?.code || 'image_gen_failed',

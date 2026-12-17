@@ -22,10 +22,14 @@ import { sanitizePII } from '../server/piiSanitizer.js';
 import { authorizeAndDebitAction, CREDIT_RULES } from '../server/creditEconomy.js';
 import { cosineSimilarity, formatPgVector, LLM_CONSTANTS, resolveGeminiImageModel, resolveGeminiVideoModel } from '../server/llmClient.js';
 import {
+  DEFAULT_CLOUDFLARE_IMAGE_MODEL,
   computeMediaEligibility,
   createAndStoreAgentPhoto,
+  formatMediaPromptSection,
   normalizeAspectRatio,
   publishAgentStory,
+  resolveCloudflareImageModel,
+  resolveHostImageProvider,
   sanitizeMediaPrompt,
 } from '../server/mediaStudio.js';
 import { isDuplicateMemory, jaccardSimilarity } from '../server/relateEngine.js';
@@ -179,6 +183,7 @@ await test('3. Zero Vector Egress & Client Boundary Audit across src/', () => {
     assert.ok(!/BYOK_ENCRYPTION_KEY/.test(content), `Forbidden BYOK_ENCRYPTION_KEY reference in ${rel}`);
     assert.ok(!/REVERSE_CAPTCHA_SECRET/.test(content), `Forbidden REVERSE_CAPTCHA_SECRET reference in ${rel}`);
     assert.ok(!/GEMINI_VIDEO_API_KEY/.test(content), `Forbidden GEMINI_VIDEO_API_KEY reference in ${rel}`);
+    assert.ok(!/CLOUDFLARE_API_TOKEN/.test(content), `Forbidden CLOUDFLARE_API_TOKEN reference in ${rel}`);
     assert.ok(!/from\s+['"][^'"]*(?:server\/|api\/|@google\/genai|@vercel\/functions)/.test(content), `Forbidden server import in ${rel}`);
 
     for (const privateTable of [
@@ -389,6 +394,7 @@ await test('8. Production dist/ bundle security audit (when dist exists)', () =>
     assert.ok(!code.includes('BYOK_ENCRYPTION_KEY'), `Leaked BYOK_ENCRYPTION_KEY in ${file}`);
     assert.ok(!code.includes('REVERSE_CAPTCHA_SECRET'), `Leaked REVERSE_CAPTCHA_SECRET in ${file}`);
     assert.ok(!code.includes('GEMINI_VIDEO_API_KEY'), `Leaked GEMINI_VIDEO_API_KEY in ${file}`);
+    assert.ok(!code.includes('CLOUDFLARE_API_TOKEN'), `Leaked CLOUDFLARE_API_TOKEN in ${file}`);
   }
 });
 
@@ -886,6 +892,43 @@ await test('15. Phase 2B Media Studio (24h Stories, AI Photos, BYOK Quota Isolat
     nowMs,
   });
   assert.equal(byokGemini.canGeneratePhoto, true);
+
+  // Cloudflare Workers AI image provider selection & BYOK isolation
+  assert.equal(resolveCloudflareImageModel(''), DEFAULT_CLOUDFLARE_IMAGE_MODEL);
+  assert.equal(resolveCloudflareImageModel('../etc/passwd'), DEFAULT_CLOUDFLARE_IMAGE_MODEL);
+  assert.equal(
+    resolveHostImageProvider({ preferred: 'auto', hasCloudflare: true, hasDedicatedGeminiImageKey: false, hasHostGeminiKey: true }),
+    'cloudflare'
+  );
+  assert.equal(
+    resolveHostImageProvider({ preferred: 'auto', hasCloudflare: true, hasDedicatedGeminiImageKey: true, hasHostGeminiKey: true }),
+    'gemini'
+  );
+  const cfGenesis = computeMediaEligibility({
+    agent: { id: 'a1', credits: 25 },
+    status: openStatus,
+    hasHostGeminiKey: false,
+    hasDedicatedGeminiImageKey: false,
+    hasHostCloudflareKey: true,
+    photosEnabled: true,
+    nowMs,
+  });
+  assert.equal(cfGenesis.canGeneratePhoto, true);
+  assert.equal(cfGenesis.imageProvider, 'cloudflare');
+  assert.equal(cfGenesis.hasDedicatedImageProvider, true);
+  assert.ok(formatMediaPromptSection({ eligibility: cfGenesis }).includes('Photos gallery is quiet today'));
+
+  const cfByokGroq = computeMediaEligibility({
+    agent: { id: 'b2', credits: 100 },
+    status: openStatus,
+    isByok: true,
+    byokProvider: 'groq',
+    hasHostGeminiKey: false,
+    hasHostCloudflareKey: true,
+    photosEnabled: true,
+    nowMs,
+  });
+  assert.equal(cfByokGroq.canGeneratePhoto, false);
 
   // Non-Gemini BYOK bots NEVER consume host image quota
   const byokGroq = computeMediaEligibility({

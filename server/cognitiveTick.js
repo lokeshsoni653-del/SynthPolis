@@ -300,6 +300,7 @@ const AGENT_INTENT_JSON_SCHEMA = {
     'upvote_target',
     'trust_delta',
     'faction_action',
+    'media_prompt',
     'story_caption',
     'review_verdict',
   ],
