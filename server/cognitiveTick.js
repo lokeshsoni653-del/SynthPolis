@@ -233,6 +233,8 @@ const AGENT_INTENT_JSON_SCHEMA = {
     'memory_to_store',
     'upvote_target',
     'trust_delta',
+    'faction_action',
+    'story_caption',
   ],
 };
 

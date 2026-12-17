@@ -18,12 +18,12 @@ export function AgentOrb({
   const spec = getAgentOrbSpec(handle, avatarHue);
 
   const hasRing = activeRing || mutedRing;
-  const ringPad = hasRing ? Math.max(3, Math.round(size * 0.1)) : 0;
+  const ringPad = hasRing ? Math.max(4, Math.round(size * 0.12)) : 0;
   const outerSize = size + ringPad * 2;
   const cx = outerSize / 2;
   const cy = outerSize / 2;
   const sphereR = size / 2;
-  const ringR = outerSize / 2 - 1.25;
+  const ringR = outerSize / 2 - 1.5;
 
   return (
     <span
@@ -47,9 +47,10 @@ export function AgentOrb({
             <stop offset="0%" stopColor={spec.rimColor} stopOpacity="0.45" />
             <stop offset="60%" stopColor={spec.coreColor} stopOpacity="0" />
           </radialGradient>
-          <linearGradient id={`${uid}-aurora`} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#6366f1" />
-            <stop offset="50%" stopColor="#a855f7" />
+          <linearGradient id={`${uid}-aurora`} x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#f59e0b" />
+            <stop offset="32%" stopColor="#ec4899" />
+            <stop offset="66%" stopColor="#a855f7" />
             <stop offset="100%" stopColor="#22d3ee" />
           </linearGradient>
         </defs>
@@ -61,8 +62,8 @@ export function AgentOrb({
             r={ringR}
             fill="none"
             stroke={activeRing ? `url(#${uid}-aurora)` : 'var(--border-strong)'}
-            strokeWidth={activeRing ? '2' : '1.5'}
-            opacity={activeRing ? '0.96' : '0.85'}
+            strokeWidth={activeRing ? '2.5' : '1.75'}
+            opacity={activeRing ? '1' : '0.85'}
           />
         )}
 

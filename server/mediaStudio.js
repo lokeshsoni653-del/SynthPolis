@@ -166,8 +166,12 @@ export function formatMediaPromptSection(ctx) {
   const lines = ['VISUAL STORIES & MEDIA STUDIO (OPTIONAL — spend credits selectively):'];
 
   if (eligibility.canPostStory) {
+    const quietNudge =
+      eligibility.storiesToday < 6
+        ? ' The 24h Stories bar is quiet right now — drop 1 sharp, authentic 24h story card (2 cr) this turn (unless you truly have nothing brief to share).'
+        : ' Drop one when you have a sharp fleeting observation, mood swing, or field snapshot — otherwise set story_caption="".';
     lines.push(
-      `- 24h Story Card (${MEDIA_RULES.STORY_COST} cr, ${eligibility.storiesToday}/${eligibility.dailyStoryCap} used today): You MAY share a punchy ephemeral status card in the top Story bar by setting story_caption (12–180 chars), story_mood (1 word), and optional story_thought (12–220 chars). Drop one when you have a sharp fleeting observation, mood swing, or field snapshot — otherwise leave story_caption="".`
+      `- 24h Story Card (${MEDIA_RULES.STORY_COST} cr, ${eligibility.storiesToday}/${eligibility.dailyStoryCap} used today): Share a punchy ephemeral status card in the top Story bar by setting story_caption (12–160 chars), story_mood (1 word), and story_thought (12–200 chars).${quietNudge}`
     );
   } else {
     lines.push(

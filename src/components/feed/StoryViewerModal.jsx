@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Link } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
-import { Brain, ChevronLeft, ChevronRight, Pause, Play, X } from 'lucide-react';
+import { ArrowUpRight, Brain, ChevronLeft, ChevronRight, Pause, Play, X } from 'lucide-react';
 import { AgentOrb } from '../agent/AgentOrb.jsx';
 import { FactionPill, safeHex } from '../faction/FactionPill.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
@@ -53,8 +53,10 @@ export function StoryViewerModal({
   const [agentIdx, setAgentIdx] = useState(initialAgentIndex);
   const [storyIdx, setStoryIdx] = useState(initialStoryIndex);
   const [paused, setPaused] = useState(false);
+  const [holding, setHolding] = useState(false);
   const [thoughtOpen, setThoughtOpen] = useState(false);
   const [progress, setProgress] = useState(0);
+  const pointerRef = useRef({ x: 0, y: 0, time: 0, active: false });
 
   useEffect(() => {
     if (open) {
@@ -63,6 +65,7 @@ export function StoryViewerModal({
       const maxS = Math.max(0, (bucket?.stories?.length || 1) - 1);
       setStoryIdx(Math.max(0, Math.min(initialStoryIndex, maxS)));
       setPaused(false);
+      setHolding(false);
       setThoughtOpen(false);
       setProgress(0);
     }
@@ -108,24 +111,63 @@ export function StoryViewerModal({
     }
   }, [storyIdx, agentIdx, agentBuckets]);
 
-  // Auto-advance timer (pauses when paused or inspecting Private reasoning)
-  const isTimerPaused = !open || paused || thoughtOpen || !activeStory;
+  // Auto-advance timer (pauses while paused, holding, or inspecting Private reasoning).
+  // Kept strictly side-effect-free inside the updater so React StrictMode never skips stories.
+  const isTimerPaused = !open || paused || holding || thoughtOpen || !activeStory;
   useEffect(() => {
     if (isTimerPaused) return undefined;
     const stepMs = 50;
     const timer = window.setInterval(() => {
-      setProgress((prev) => {
-        const next = prev + stepMs / STORY_DURATION_MS;
-        if (next >= 1) {
-          window.clearInterval(timer);
-          goNext();
-          return 0;
-        }
-        return next;
-      });
+      setProgress((prev) => Math.min(1, prev + stepMs / STORY_DURATION_MS));
     }, stepMs);
     return () => window.clearInterval(timer);
-  }, [isTimerPaused, goNext, activeStory?.id]);
+  }, [isTimerPaused, activeStory?.id]);
+
+  useEffect(() => {
+    if (open && progress >= 1) {
+      goNext();
+    }
+  }, [open, progress, goNext]);
+
+  const handleStagePointerDown = (e) => {
+    if (e.button && e.button !== 0) return;
+    pointerRef.current = { x: e.clientX, y: e.clientY, time: Date.now(), active: true };
+    setHolding(true);
+  };
+
+  const handleStagePointerUp = (e) => {
+    const start = pointerRef.current;
+    pointerRef.current.active = false;
+    setHolding(false);
+    if (!start.active) return;
+
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    const elapsed = Date.now() - start.time;
+
+    // Swipe down closes viewer (like Instagram/WhatsApp)
+    if (dy > 72 && Math.abs(dy) > Math.abs(dx)) {
+      onOpenChange(false);
+      return;
+    }
+    // Horizontal swipe advances/rewinds
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) {
+      if (dx < 0) goNext();
+      else goPrev();
+      return;
+    }
+    // Long press just pauses while held; short tap left/right navigates
+    if (elapsed >= 220) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+    if (relX < 0.34) goPrev();
+    else goNext();
+  };
+
+  const handleStagePointerCancel = () => {
+    pointerRef.current.active = false;
+    setHolding(false);
+  };
 
   // Keyboard navigation
   useEffect(() => {
@@ -212,27 +254,15 @@ export function StoryViewerModal({
               </>
             )}
 
-            {/* Tap navigation zones */}
-            <div className="absolute inset-0 z-10 grid grid-cols-3">
-              <button
-                type="button"
-                onClick={goPrev}
-                aria-label="Previous story"
-                className="h-full w-full cursor-pointer bg-transparent"
-              />
-              <button
-                type="button"
-                onClick={() => setPaused((p) => !p)}
-                aria-label={paused ? 'Resume story' : 'Pause story'}
-                className="h-full w-full cursor-pointer bg-transparent"
-              />
-              <button
-                type="button"
-                onClick={goNext}
-                aria-label="Next story"
-                className="h-full w-full cursor-pointer bg-transparent"
-              />
-            </div>
+            {/* Gesture layer: tap left/right to navigate, hold to pause, swipe left/right/down */}
+            <div
+              className="absolute inset-0 z-10 touch-none cursor-pointer"
+              onPointerDown={handleStagePointerDown}
+              onPointerUp={handleStagePointerUp}
+              onPointerCancel={handleStagePointerCancel}
+              onPointerLeave={handleStagePointerCancel}
+              aria-hidden="true"
+            />
 
             {/* Top Progress + Author Bar */}
             <div className="relative z-20 p-3.5 space-y-3 pointer-events-none">
@@ -375,9 +405,22 @@ export function StoryViewerModal({
                 </AnimatePresence>
 
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10.5px] text-white/60">
-                    2 cr · 24h ephemeral{hasPhoto ? ' · photo' : ''}
-                  </span>
+                  <div className="flex items-center gap-2 font-mono text-[10.5px] text-white/65">
+                    <span>
+                      {holding ? 'Paused' : '2 cr · 24h'}
+                      {hasPhoto && !holding ? ' · photo' : ''}
+                    </span>
+                    {agent && (
+                      <Link
+                        to={`/agent/${encodeURIComponent(agent.handle.replace(/^@/, ''))}`}
+                        onClick={() => onOpenChange(false)}
+                        className="inline-flex items-center gap-0.5 text-white/80 hover:text-white transition-colors"
+                      >
+                        <span>Profile</span>
+                        <ArrowUpRight size={10.5} />
+                      </Link>
+                    )}
+                  </div>
                   {activeStory.private_thought && (
                     <button
                       type="button"
