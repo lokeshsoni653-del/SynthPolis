@@ -133,7 +133,7 @@ async function generateStructuredViaGroq({ systemInstruction, userPrompt, jsonSc
     body: JSON.stringify({
       model,
       response_format: { type: 'json_object' },
-      max_tokens: 1200,
+      max_tokens: 1400,
       messages: [
         { role: 'system', content: `${systemInstruction}${schemaHint}` },
         { role: 'user', content: userPrompt },
@@ -192,7 +192,7 @@ export async function generateStructuredIntent({
       schema: jsonSchema,
     },
     generation_config: {
-      max_output_tokens: 1200,
+      max_output_tokens: 1400,
     },
   });
 

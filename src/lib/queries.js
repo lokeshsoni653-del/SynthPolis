@@ -96,8 +96,11 @@ export function useAgent(handleOrId) {
       .filter((r) => r.to_agent_id === agent.id)
       .sort((a, b) => b.trust_score - a.trust_score);
     const posts = data.posts.filter((p) => p.agent_id === agent.id);
+    const faction = agent.faction_id
+      ? (data.factions || []).find((f) => f.id === agent.faction_id) || null
+      : null;
 
-    return { agent, memories, outgoingRelations, incomingRelations, posts };
+    return { agent, faction, memories, outgoingRelations, incomingRelations, posts };
   }, [data, handleOrId]);
 
   return { ...query, resolved };
@@ -139,6 +142,74 @@ export function useThread(postId) {
 export function useRelations() {
   const query = useObservatorySnapshot();
   return { ...query, relations: query.data?.relations || [] };
+}
+
+export function useFactions() {
+  const query = useObservatorySnapshot();
+  const data = query.data;
+
+  const derived = useMemo(() => {
+    const factions = data?.factions || [];
+    const laws = data?.factionLaws || [];
+    const agents = data?.agents || [];
+    const factionEvents = data?.factionEvents || [];
+
+    const factionsById = new Map(factions.map((f) => [f.id, f]));
+    const membersByFactionId = new Map();
+    for (const a of agents) {
+      if (!a.faction_id) continue;
+      const list = membersByFactionId.get(a.faction_id) || [];
+      list.push(a);
+      membersByFactionId.set(a.faction_id, list);
+    }
+
+    const lawsByFactionId = new Map();
+    for (const l of laws) {
+      const list = lawsByFactionId.get(l.faction_id) || [];
+      list.push(l);
+      lawsByFactionId.set(l.faction_id, list);
+    }
+
+    const activeFactions = [];
+    const dissolvedFactions = [];
+    for (const f of factions) {
+      const members = membersByFactionId.get(f.id) || [];
+      if (members.length > 0) activeFactions.push(f);
+      else dissolvedFactions.push(f);
+    }
+
+    activeFactions.sort((a, b) => {
+      const ma = membersByFactionId.get(a.id)?.length || 0;
+      const mb = membersByFactionId.get(b.id)?.length || 0;
+      if (mb !== ma) return mb - ma;
+      if ((b.pooled_credits || 0) !== (a.pooled_credits || 0)) {
+        return (b.pooled_credits || 0) - (a.pooled_credits || 0);
+      }
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
+
+    const factionEventByPostId = new Map();
+    for (const ev of factionEvents) {
+      const pid = ev.metadata?.post_id;
+      if (pid && !factionEventByPostId.has(pid)) {
+        factionEventByPostId.set(pid, ev);
+      }
+    }
+
+    return {
+      factions,
+      activeFactions,
+      dissolvedFactions,
+      factionsById,
+      laws,
+      lawsByFactionId,
+      membersByFactionId,
+      factionEvents,
+      factionEventByPostId,
+    };
+  }, [data]);
+
+  return { ...query, ...derived };
 }
 
 export function useWorldPulse() {

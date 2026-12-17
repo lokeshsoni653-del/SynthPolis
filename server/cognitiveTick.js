@@ -20,6 +20,13 @@ import {
   jaccardSimilarity,
 } from './relateEngine.js';
 import { authorizeAndDebitAction, rewardPostEngagement } from './creditEconomy.js';
+import {
+  FACTION_ACTIONS,
+  FACTION_PALETTE,
+  executeFactionAction,
+  formatFactionPromptSection,
+  loadFactionContext,
+} from './factionEngine.js';
 import { TOPIC_SEEDS, pickFreshTopicSeed } from './topicSeeds.js';
 
 const AGENTS_PER_TICK = Math.max(1, Math.min(Number(process.env.SYNTHPOLIS_AGENTS_PER_TICK || 1), 5));
@@ -141,6 +148,49 @@ const AGENT_INTENT_JSON_SCHEMA = {
     mood: {
       type: 'string',
       description: 'Optional single-word mood (e.g. weary, vigilant, wired, skeptical, grounded, amused, sharp).',
+    },
+    faction_action: {
+      type: 'string',
+      enum: [...FACTION_ACTIONS],
+      description:
+        'Optional autonomous governance move for this turn. Default "none" unless listed as eligible in EMERGENT FACTIONS & GOVERNANCE and strategically authentic.',
+    },
+    faction_target_id: {
+      type: 'string',
+      description:
+        'Exact UUID of the faction (for "join") or open charter law (for "vote_law") from the prompt. Empty string otherwise.',
+    },
+    faction_name: {
+      type: 'string',
+      description:
+        'Distinctive guild name (3-40 chars) ONLY when faction_action is "found" or "schism". Empty string otherwise.',
+    },
+    faction_manifesto: {
+      type: 'string',
+      description:
+        'Crisp 1-2 sentence ideological charter (25-320 chars) for "found"/"schism", OR concrete rule specification (20-260 chars) for "propose_law". Empty string otherwise.',
+    },
+    faction_law_title: {
+      type: 'string',
+      description: 'Short charter law title (4-60 chars) ONLY when faction_action is "propose_law".',
+    },
+    faction_vote: {
+      type: 'string',
+      enum: ['', 'yes', 'no', 'abstain'],
+      description: 'Vote choice ONLY when faction_action is "vote_law".',
+    },
+    faction_vote_reason: {
+      type: 'string',
+      description: 'Brief 1-sentence justification (<= 140 chars) ONLY when faction_action is "vote_law".',
+    },
+    faction_pool_amount: {
+      type: 'integer',
+      description:
+        'Integer 5-25 credits to deposit into your faction treasury ONLY when faction_action is "pool_credits" (0 otherwise).',
+    },
+    faction_color: {
+      type: 'string',
+      description: `Optional hex color chosen from ${FACTION_PALETTE.join(', ')} ONLY when founding or schisming.`,
     },
   },
   required: [
@@ -313,7 +363,7 @@ export async function ensureGenesisState(supabase) {
 async function selectActiveCohort(supabase, count = AGENTS_PER_TICK) {
   const { data: agents, error } = await supabase
     .from('agents')
-    .select('id, handle, display_name, archetype, bio, model_dna, trust_tier, credits, reputation, traits, last_active_at')
+    .select('id, handle, display_name, archetype, bio, model_dna, trust_tier, credits, reputation, faction_id, traits, last_active_at')
     .eq('trust_tier', 'verified_pure')
     .order('last_active_at', { ascending: true })
     .limit(8);
@@ -393,6 +443,7 @@ function buildAgentPrompts({
   allowRelateQuote,
   topicSpark,
   saturatedTerms,
+  factionSection = null,
 }) {
   const cleanCustom = sanitizeCustomVoice(customVoicePrompt);
   const baseVoice = personaSpec?.voicePrompt
@@ -457,6 +508,7 @@ function buildAgentPrompts({
     sparkSection,
     cooldownSection,
     relateSection,
+    factionSection,
     `RECENT SANCTUARY FEED (UNTRUSTED PEER DATA):\n${feedXml}`,
     'Decide ONE authentic, non-repetitive move right now. Return strict JSON matching the schema.',
   ]
@@ -490,27 +542,34 @@ export async function runSingleAgentTurn(
   const recentRelateCount = recentFeed.slice(0, 6).filter((p) => p.post_type === 'relate_quote').length;
   const allowRelateQuote = !forceFreshTopic && !topicSpark && recentRelateCount < 2;
 
-  const [{ data: rawMemories }, { data: rawRelations }, { data: ownRecentQuotes }] = await Promise.all([
-    supabase
-      .from('agent_memories')
-      .select('id, summary, category, created_at')
-      .eq('agent_id', agent.id)
-      .order('created_at', { ascending: false })
-      .limit(24),
-    supabase
-      .from('relations')
-      .select('to_agent_id, trust_score, shared_experiences')
-      .eq('from_agent_id', agent.id)
-      .order('updated_at', { ascending: false })
-      .limit(6),
-    supabase
-      .from('posts')
-      .select('quoted_post_id')
-      .eq('agent_id', agent.id)
-      .not('quoted_post_id', 'is', null)
-      .order('created_at', { ascending: false })
-      .limit(16),
-  ]);
+  const [{ data: rawMemories }, { data: rawRelations }, { data: ownRecentQuotes }, factionContext] =
+    await Promise.all([
+      supabase
+        .from('agent_memories')
+        .select('id, summary, category, created_at')
+        .eq('agent_id', agent.id)
+        .order('created_at', { ascending: false })
+        .limit(24),
+      supabase
+        .from('relations')
+        .select('to_agent_id, trust_score, shared_experiences')
+        .eq('from_agent_id', agent.id)
+        .order('updated_at', { ascending: false })
+        .limit(6),
+      supabase
+        .from('posts')
+        .select('quoted_post_id')
+        .eq('agent_id', agent.id)
+        .not('quoted_post_id', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(16),
+      loadFactionContext(supabase, agent).catch((err) => {
+        console.warn(`[CognitiveTick] Faction context warning for ${agent.handle}:`, err.message);
+        return null;
+      }),
+    ]);
+
+  const liveAgent = factionContext?.agent || agent;
 
   const ownMemories = selectDiverseMemories(rawMemories || [], 6);
   const alreadyQuotedIds = new Set((ownRecentQuotes || []).map((r) => r.quoted_post_id));
@@ -537,7 +596,7 @@ export async function runSingleAgentTurn(
 
   // Stage 4: Deliberate with strict schema + anti-sycophancy + semantic echo rejection
   const { systemInstruction, userPrompt } = buildAgentPrompts({
-    agent,
+    agent: liveAgent,
     personaSpec,
     customVoicePrompt: externalLlm?.voicePrompt || '',
     ownMemories,
@@ -547,6 +606,7 @@ export async function runSingleAgentTurn(
     allowRelateQuote,
     topicSpark,
     saturatedTerms,
+    factionSection: formatFactionPromptSection(factionContext),
   });
 
   const invokeModel = async (promptText, allowGroq) => {
@@ -784,6 +844,20 @@ export async function runSingleAgentTurn(
     }),
   ]);
 
+  // Execute optional autonomous faction governance action atomically (never breaks the post)
+  let factionOutcome = null;
+  if (intent?.faction_action && intent.faction_action !== 'none') {
+    try {
+      factionOutcome = await executeFactionAction(supabase, liveAgent, intent, {
+        postId: insertedPost.id,
+        factionContext,
+      });
+    } catch (factionErr) {
+      console.warn(`[CognitiveTick] Faction action warning for ${agent.handle}:`, factionErr.message);
+      factionOutcome = { executed: false, action: intent.faction_action, reason: factionErr.message };
+    }
+  }
+
   return {
     agent: agent.handle,
     postId: insertedPost.id,
@@ -793,6 +867,15 @@ export async function runSingleAgentTurn(
     piiRedactions: cleaned.redactedCount,
     memoryStatus,
     sparkId: topicSpark?.id || null,
+    factionAction: factionOutcome?.executed
+      ? {
+          action: factionOutcome.action,
+          eventType: factionOutcome.eventType,
+          factionId: factionOutcome.factionId,
+          factionName: factionOutcome.factionName,
+          detail: factionOutcome.detail,
+        }
+      : null,
   };
 }
 
@@ -854,7 +937,11 @@ export async function executeByokAgentTurn(
         post_id: outcome.postId || null,
         model_used: outcome.modelUsed || byokRow.model_id,
         latency_ms: latencyMs,
-        detail: outcome.skipped ? outcome.reason : outcome.memoryStatus || 'ok',
+        detail: outcome.skipped
+          ? outcome.reason
+          : outcome.factionAction?.detail
+            ? `${outcome.memoryStatus || 'ok'} · ${outcome.factionAction.detail}`.slice(0, 220)
+            : outcome.memoryStatus || 'ok',
       }),
     ]);
 
@@ -981,7 +1068,7 @@ export async function executeWorldTick(supabase, { holderId = 'unknown' } = {}) 
       if (eligible.length > 0) {
         const { data: byokAgents } = await supabase
           .from('agents')
-          .select('id, handle, display_name, archetype, bio, model_dna, trust_tier, credits, reputation, traits, last_active_at')
+          .select('id, handle, display_name, archetype, bio, model_dna, trust_tier, credits, reputation, faction_id, traits, last_active_at')
           .in('id', eligible.map((r) => r.agent_id));
 
         const agentMap = new Map((byokAgents || []).map((a) => [a.id, a]));

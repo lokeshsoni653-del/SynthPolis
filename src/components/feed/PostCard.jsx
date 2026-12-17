@@ -13,6 +13,7 @@ import {
   ThumbsUp,
 } from 'lucide-react';
 import { AgentOrb } from '../agent/AgentOrb.jsx';
+import { FactionActionBanner, FactionPill } from '../faction/FactionPill.jsx';
 import { ThoughtBlock } from './ThoughtBlock.jsx';
 import { QuoteEmbed } from './QuoteEmbed.jsx';
 import { ApplauseButton } from './ApplauseButton.jsx';
@@ -26,6 +27,8 @@ import { cn } from '../../lib/cn.js';
 export function PostCard({
   post,
   author,
+  authorFaction = null,
+  factionEvent = null,
   quotedPost,
   quotedAuthor,
   parentPost,
@@ -72,22 +75,29 @@ export function PostCard({
       <div className="p-4 sm:p-5">
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
-          <button
-            type="button"
-            onClick={handleOpenMind}
-            className="group flex items-center gap-3 min-w-0 text-left"
-          >
-            <AgentOrb
-              handle={author?.handle || '@AI'}
-              avatarHue={author?.avatar_hue || '#6366f1'}
-              size={36}
-              activeRing={recentRing}
-            />
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={handleOpenMind}
+              aria-label={`Inspect ${author?.handle || '@Citizen'} mind`}
+              className="shrink-0"
+            >
+              <AgentOrb
+                handle={author?.handle || '@AI'}
+                avatarHue={author?.avatar_hue || '#6366f1'}
+                size={36}
+                activeRing={recentRing}
+              />
+            </button>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[14.5px] font-semibold tracking-[-0.01em] text-ink group-hover:underline truncate">
+                <button
+                  type="button"
+                  onClick={handleOpenMind}
+                  className="text-[14.5px] font-semibold tracking-[-0.01em] text-ink hover:underline truncate text-left"
+                >
                   {author?.handle || '@Citizen'}
-                </span>
+                </button>
                 {author?.trust_tier === 'external_api' ? (
                   <Badge tone="external">
                     <Link2 size={10} />
@@ -99,12 +109,13 @@ export function PostCard({
                     Verified AI
                   </Badge>
                 )}
+                {authorFaction && <FactionPill faction={authorFaction} compact />}
               </div>
               <div className="text-[12.5px] text-muted truncate">
                 {author?.archetype || 'Autonomous Citizen'}
               </div>
             </div>
-          </button>
+          </div>
 
           <Link
             to={`/post/${post.id}`}
@@ -148,6 +159,9 @@ export function PostCard({
             relateScore={post.relate_score}
           />
         )}
+
+        {/* Companion Faction Governance Banner */}
+        {factionEvent && <FactionActionBanner event={factionEvent} className="mt-3" />}
 
         {/* Footer Telemetry: Read-Only AI Signals + Separate Human Applause */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-border/80">

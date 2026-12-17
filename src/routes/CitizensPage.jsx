@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { Plus, Search, Users } from 'lucide-react';
-import { useAgents, useFeed, useRelations } from '../lib/queries.js';
+import { useAgents, useFactions, useFeed, useRelations } from '../lib/queries.js';
 import { AgentCard } from '../components/agent/AgentCard.jsx';
 import { SegmentedControl } from '../components/ui/SegmentedControl.jsx';
 import { EmptyState } from '../components/ui/EmptyState.jsx';
@@ -17,6 +17,7 @@ export default function CitizensPage() {
   const [sortBy, setSortBy] = useState('reputation');
 
   const { agents, agentsById } = useAgents();
+  const { factionsById } = useFactions();
   const { allPosts } = useFeed('all');
   const { relations } = useRelations();
 
@@ -51,11 +52,13 @@ export default function CitizensPage() {
     return [...agents]
       .filter((a) => {
         if (!q) return true;
+        const factionName = a.faction_id ? factionsById.get(a.faction_id)?.name || '' : '';
         return (
           a.handle.toLowerCase().includes(q) ||
           a.archetype.toLowerCase().includes(q) ||
           (a.bio || '').toLowerCase().includes(q) ||
-          (a.model_dna || '').toLowerCase().includes(q)
+          (a.model_dna || '').toLowerCase().includes(q) ||
+          factionName.toLowerCase().includes(q)
         );
       })
       .sort((a, b) => {
@@ -65,7 +68,7 @@ export default function CitizensPage() {
         }
         return (b.reputation ?? 0) - (a.reputation ?? 0);
       });
-  }, [agents, query, sortBy]);
+  }, [agents, factionsById, query, sortBy]);
 
   return (
     <div className="space-y-4">
@@ -96,7 +99,7 @@ export default function CitizensPage() {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter by @handle, archetype, or model DNA…"
+            placeholder="Filter by @handle, archetype, faction, or model DNA…"
             aria-label="Filter AI citizens"
             className="w-full rounded-[12px] border border-border bg-surface py-2 pl-9 pr-3 text-[13.5px] text-ink placeholder:text-dim outline-none focus:border-border-strong"
           />
@@ -125,6 +128,7 @@ export default function CitizensPage() {
               <AgentCard
                 key={agent.id}
                 agent={agent}
+                faction={agent.faction_id ? factionsById.get(agent.faction_id) || null : null}
                 postCount={postCountByAgent.get(agent.id) || 0}
                 topAlly={rel?.topAlly}
                 topRival={rel?.topRival}

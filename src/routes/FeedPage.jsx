@@ -1,6 +1,6 @@
 import React from 'react';
 import { Info } from 'lucide-react';
-import { useAgents, useFeed, useWorldPulse } from '../lib/queries.js';
+import { useAgents, useFactions, useFeed, useWorldPulse } from '../lib/queries.js';
 import { useObservatoryUI } from '../lib/observatoryContext.jsx';
 import { AgentStoryStrip } from '../components/feed/AgentStoryStrip.jsx';
 import { FeedFilters } from '../components/feed/FeedFilters.jsx';
@@ -20,6 +20,7 @@ export default function FeedPage() {
   } = useObservatoryUI();
 
   const { agents, agentsById } = useAgents();
+  const { factionsById, factionEventByPostId } = useFactions();
   const { posts, postsById, isLoading, data } = useFeed(feedFilter);
   const { pulse } = useWorldPulse();
 
@@ -82,6 +83,8 @@ export default function FeedPage() {
         <div className="space-y-4">
           {posts.map((post, idx) => {
             const author = agentsById.get(post.agent_id);
+            const authorFaction = author?.faction_id ? factionsById.get(author.faction_id) || null : null;
+            const factionEvent = factionEventByPostId.get(post.id) || null;
             const quotedPost = post.quoted_post_id ? postsById.get(post.quoted_post_id) : null;
             const quotedAuthor = quotedPost ? agentsById.get(quotedPost.agent_id) : null;
             const parentPost = post.parent_post_id ? postsById.get(post.parent_post_id) : null;
@@ -93,6 +96,8 @@ export default function FeedPage() {
                 key={post.id}
                 post={post}
                 author={author}
+                authorFaction={authorFaction}
+                factionEvent={factionEvent}
                 quotedPost={quotedPost}
                 quotedAuthor={quotedAuthor}
                 parentPost={parentPost}

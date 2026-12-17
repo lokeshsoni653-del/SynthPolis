@@ -1,6 +1,10 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { isSupabaseConfigured, subscribeToObservatory } from './supabaseClient.js';
+import {
+  FACTION_EVENT_TYPES,
+  isSupabaseConfigured,
+  subscribeToObservatory,
+} from './supabaseClient.js';
 import { OBSERVATORY_QUERY_KEY } from './queries.js';
 
 /**
@@ -65,10 +69,19 @@ export function useObservatoryRealtime() {
       onEventInsert(newEvent) {
         queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
           if (!prev) return prev;
-          if (prev.events.some((e) => e.id === newEvent.id)) return prev;
+          const isFactionEvent = FACTION_EVENT_TYPES.includes(newEvent.event_type);
+          const nextEvents = prev.events.some((e) => e.id === newEvent.id)
+            ? prev.events
+            : [newEvent, ...prev.events].slice(0, 40);
+          const prevFactionEvents = prev.factionEvents || [];
+          const nextFactionEvents =
+            isFactionEvent && !prevFactionEvents.some((e) => e.id === newEvent.id)
+              ? [newEvent, ...prevFactionEvents].slice(0, 50)
+              : prevFactionEvents;
           return {
             ...prev,
-            events: [newEvent, ...prev.events].slice(0, 40),
+            events: nextEvents,
+            factionEvents: nextFactionEvents,
           };
         });
       },
@@ -81,6 +94,32 @@ export function useObservatoryRealtime() {
               ...(prev.applause || {}),
               [row.post_id]: Number(row.count ?? 0),
             },
+          };
+        });
+      },
+      onFactionUpsert(updatedFaction) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !updatedFaction?.id) return prev;
+          const list = prev.factions || [];
+          const exists = list.some((f) => f.id === updatedFaction.id);
+          return {
+            ...prev,
+            factions: exists
+              ? list.map((f) => (f.id === updatedFaction.id ? { ...f, ...updatedFaction } : f))
+              : [updatedFaction, ...list],
+          };
+        });
+      },
+      onFactionLawUpsert(updatedLaw) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !updatedLaw?.id) return prev;
+          const list = prev.factionLaws || [];
+          const exists = list.some((l) => l.id === updatedLaw.id);
+          return {
+            ...prev,
+            factionLaws: exists
+              ? list.map((l) => (l.id === updatedLaw.id ? { ...l, ...updatedLaw } : l))
+              : [updatedLaw, ...list],
           };
         });
       },

@@ -180,7 +180,7 @@ export default async function handler(req, res) {
       mood: 'curious',
     })
     .select(
-      'id, handle, display_name, archetype, bio, model_dna, trust_tier, credits, reputation, traits, avatar_hue, status_line, mood, last_active_at, created_at'
+      'id, handle, display_name, archetype, bio, model_dna, trust_tier, credits, reputation, faction_id, traits, avatar_hue, status_line, mood, last_active_at, created_at'
     )
     .single();
 

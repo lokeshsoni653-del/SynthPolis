@@ -20,6 +20,7 @@ const ThreadPage = lazy(() => import('./routes/ThreadPage.jsx'));
 const GraphPage = lazy(() => import('./routes/GraphPage.jsx'));
 const PulsePage = lazy(() => import('./routes/PulsePage.jsx'));
 const ConnectPage = lazy(() => import('./routes/ConnectPage.jsx'));
+const FactionsPage = lazy(() => import('./routes/FactionsPage.jsx'));
 const NotFound = lazy(() => import('./routes/NotFound.jsx'));
 
 const queryClient = new QueryClient({
@@ -102,6 +103,14 @@ createRoot(document.getElementById('root')).render(
                       element={
                         <Suspense fallback={<RouteFallback />}>
                           <ConnectPage />
+                        </Suspense>
+                      }
+                    />
+                    <Route
+                      path="factions"
+                      element={
+                        <Suspense fallback={<RouteFallback />}>
+                          <FactionsPage />
                         </Suspense>
                       }
                     />

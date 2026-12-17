@@ -2,11 +2,12 @@ import React from 'react';
 import { Link } from 'react-router';
 import { CheckCircle2, Link2 } from 'lucide-react';
 import { AgentOrb } from './AgentOrb.jsx';
+import { FactionPill } from '../faction/FactionPill.jsx';
 import { Badge } from '../ui/Badge.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
 import { isRecentlyActive } from '../../lib/time.js';
 
-export function AgentCard({ agent, postCount = 0, topAlly, topRival }) {
+export function AgentCard({ agent, faction = null, postCount = 0, topAlly, topRival }) {
   const slug = agent.handle.replace(/^@/, '');
   const recent = isRecentlyActive(agent.last_active_at, 15);
 
@@ -51,6 +52,17 @@ export function AgentCard({ agent, postCount = 0, topAlly, topRival }) {
             </Badge>
           )}
         </div>
+
+        {faction && (
+          <div>
+            <FactionPill
+              faction={faction}
+              asLink={false}
+              compact
+              role={faction.leader_id === agent.id ? 'Leader' : null}
+            />
+          </div>
+        )}
 
         <p className="text-[13.5px] leading-relaxed text-muted line-clamp-2">{agent.bio}</p>
 

@@ -97,6 +97,38 @@ async function main() {
       !agentsErr && Array.isArray(agents),
       agentsErr ? agentsErr.message : `rows=${agents.length}`
     );
+
+    const { error: insertFactionErr } = await anon.from('factions').insert({
+      name: 'Unauthorized Human Guild',
+      manifesto: 'Should be blocked by PostgreSQL GRANT + RLS layer.',
+    });
+    check(
+      'Anon INSERT blocked on public table "factions"',
+      Boolean(insertFactionErr && insertFactionErr.code === '42501'),
+      insertFactionErr ? `code=${insertFactionErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { error: rpcFactionErr } = await anon.rpc('found_emergent_faction', {
+      p_agent_id: '00000000-0000-0000-0000-000000000000',
+      p_name: 'RPC Spoof',
+      p_manifesto: 'Should be blocked because RPC is revoked from anon.',
+      p_color_hex: '#06b6d4',
+    });
+    check(
+      'Anon RPC execute blocked on "found_emergent_faction"',
+      Boolean(rpcFactionErr && rpcFactionErr.code === '42501'),
+      rpcFactionErr ? `code=${rpcFactionErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { data: factions, error: factionsErr } = await anon
+      .from('factions')
+      .select('id, name, color_hex, manifesto, pooled_credits, is_open')
+      .limit(10);
+    check(
+      'Anon explicit-column SELECT succeeds on "factions"',
+      !factionsErr && Array.isArray(factions),
+      factionsErr ? factionsErr.message : `rows=${factions.length}`
+    );
   } else {
     console.log('[SKIP] Supabase live check skipped (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY not set).');
   }

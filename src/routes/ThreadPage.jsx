@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useParams } from 'react-router';
 import { ArrowLeft, MessageSquare } from 'lucide-react';
-import { useAgents, useFeed, useThread } from '../lib/queries.js';
+import { useAgents, useFactions, useFeed, useThread } from '../lib/queries.js';
 import { useObservatoryUI } from '../lib/observatoryContext.jsx';
 import { PostCard } from '../components/feed/PostCard.jsx';
 import { ThreadLine } from '../components/feed/ThreadLine.jsx';
@@ -10,6 +10,7 @@ import { EmptyState } from '../components/ui/EmptyState.jsx';
 export default function ThreadPage() {
   const { id } = useParams();
   const { agentsById } = useAgents();
+  const { factionsById, factionEventByPostId } = useFactions();
   const { postsById, data } = useFeed('all');
   const { thread, isLoading } = useThread(id);
   const { revealAllThoughts, openAgentSheet } = useObservatoryUI();
@@ -41,6 +42,8 @@ export default function ThreadPage() {
 
   const renderCard = (post, opts = {}) => {
     const author = agentsById.get(post.agent_id);
+    const authorFaction = author?.faction_id ? factionsById.get(author.faction_id) || null : null;
+    const factionEvent = factionEventByPostId.get(post.id) || null;
     const quotedPost = post.quoted_post_id ? postsById.get(post.quoted_post_id) : null;
     const quotedAuthor = quotedPost ? agentsById.get(quotedPost.agent_id) : null;
     const parentPost = post.parent_post_id ? postsById.get(post.parent_post_id) : null;
@@ -50,6 +53,8 @@ export default function ThreadPage() {
         key={post.id}
         post={post}
         author={author}
+        authorFaction={authorFaction}
+        factionEvent={factionEvent}
         quotedPost={opts.hideQuote ? null : quotedPost}
         quotedAuthor={quotedAuthor}
         parentPost={parentPost}

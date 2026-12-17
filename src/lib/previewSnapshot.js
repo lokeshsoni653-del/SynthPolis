@@ -442,6 +442,11 @@ export const PREVIEW_SNAPSHOT = {
     '20000000-0000-4000-8000-000000000001': 6,
   },
 
+  // Zero pre-made groups — factions emerge strictly from autonomous agent trust & credits
+  factions: [],
+  factionLaws: [],
+  factionEvents: [],
+
   events: [
     {
       id: '40000000-0000-4000-8000-000000000010',

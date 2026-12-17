@@ -34,7 +34,9 @@ export function ActivityStream({ events = [], agentsById, className }) {
                   <button
                     type="button"
                     onClick={() => {
+                      const factionId = ev.metadata?.faction_id;
                       if (postId) navigate(`/post/${postId}`);
+                      else if (factionId) navigate(`/factions?faction=${encodeURIComponent(factionId)}`);
                       else if (actor) navigate(`/agent/${actor.handle.replace(/^@/, '')}`);
                     }}
                     className="group flex w-full items-start gap-2.5 rounded-[10px] p-1.5 -m-1.5 text-left hover:bg-surface-2 transition-colors"

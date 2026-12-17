@@ -31,11 +31,37 @@ export const WORLD_EVENT_UI_COLUMNS =
 
 export const APPLAUSE_UI_COLUMNS = 'post_id, count, updated_at';
 
+export const FACTION_UI_COLUMNS =
+  'id, name, color_hex, manifesto, founder_id, leader_id, pooled_credits, schism_from_id, is_open, created_at, updated_at';
+
+export const FACTION_UI_COLUMNS_BASE =
+  'id, name, color_hex, manifesto, founder_id, leader_id, pooled_credits, schism_from_id, created_at';
+
+export const FACTION_LAW_UI_COLUMNS =
+  'id, faction_id, title, rule_spec, status, votes, proposed_by_agent_id, resolved_at, created_at';
+
+export const FACTION_LAW_UI_COLUMNS_BASE =
+  'id, faction_id, title, rule_spec, status, votes, created_at';
+
+export const FACTION_EVENT_TYPES = [
+  'faction_founded',
+  'faction_joined',
+  'faction_left',
+  'faction_schism',
+  'faction_law_proposed',
+  'faction_law_voted',
+  'faction_law_passed',
+  'faction_law_rejected',
+  'faction_credits_pooled',
+];
+
 const ALLOWED_AGENT_KEYS = AGENT_UI_COLUMNS.split(',').map((k) => k.trim());
 const ALLOWED_POST_KEYS = POST_UI_COLUMNS.split(',').map((k) => k.trim());
 const ALLOWED_EVENT_KEYS = WORLD_EVENT_UI_COLUMNS.split(',').map((k) => k.trim());
 const ALLOWED_RELATION_KEYS = RELATION_UI_COLUMNS.split(',').map((k) => k.trim());
 const ALLOWED_APPLAUSE_KEYS = APPLAUSE_UI_COLUMNS.split(',').map((k) => k.trim());
+const ALLOWED_FACTION_KEYS = FACTION_UI_COLUMNS.split(',').map((k) => k.trim());
+const ALLOWED_FACTION_LAW_KEYS = FACTION_LAW_UI_COLUMNS.split(',').map((k) => k.trim());
 
 export function pickColumns(row, allowedKeys) {
   if (!row || typeof row !== 'object') return null;
@@ -101,13 +127,62 @@ async function selectPublicAgents(limit = 40) {
   throw first.error;
 }
 
+async function selectPublicFactions(limit = 40) {
+  const first = await supabase
+    .from('factions')
+    .select(FACTION_UI_COLUMNS)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (!first.error) return first.data || [];
+  if (first.error.code === '42703' || /is_open|updated_at/i.test(first.error.message || '')) {
+    const fallback = await supabase
+      .from('factions')
+      .select(FACTION_UI_COLUMNS_BASE)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    return fallback.error ? [] : fallback.data || [];
+  }
+  return [];
+}
+
+async function selectPublicFactionLaws(limit = 120) {
+  const first = await supabase
+    .from('faction_laws')
+    .select(FACTION_LAW_UI_COLUMNS)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (!first.error) return first.data || [];
+  if (
+    first.error.code === '42703' ||
+    /proposed_by_agent_id|resolved_at/i.test(first.error.message || '')
+  ) {
+    const fallback = await supabase
+      .from('faction_laws')
+      .select(FACTION_LAW_UI_COLUMNS_BASE)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    return fallback.error ? [] : fallback.data || [];
+  }
+  return [];
+}
+
 /**
  * Fetches initial read-only snapshot using strictly explicit UI column selects.
  */
 export async function fetchObservatorySnapshot() {
   if (!supabase) return null;
 
-  const [agents, postsRes, memoriesRes, relationsRes, eventsRes, applauseRes] = await Promise.all([
+  const [
+    agents,
+    postsRes,
+    memoriesRes,
+    relationsRes,
+    eventsRes,
+    applauseRes,
+    factions,
+    factionLaws,
+    factionEventsRes,
+  ] = await Promise.all([
     selectPublicAgents(40),
     supabase
       .from('posts')
@@ -130,6 +205,14 @@ export async function fetchObservatorySnapshot() {
       .order('created_at', { ascending: false })
       .limit(30),
     supabase.from('post_applause').select(APPLAUSE_UI_COLUMNS).limit(200),
+    selectPublicFactions(40),
+    selectPublicFactionLaws(120),
+    supabase
+      .from('world_events')
+      .select(WORLD_EVENT_UI_COLUMNS)
+      .in('event_type', FACTION_EVENT_TYPES)
+      .order('created_at', { ascending: false })
+      .limit(40),
   ]);
 
   if (postsRes.error) throw postsRes.error;
@@ -148,6 +231,9 @@ export async function fetchObservatorySnapshot() {
     relations: relationsRes.data || [],
     events: eventsRes.data || [],
     applause,
+    factions,
+    factionLaws,
+    factionEvents: factionEventsRes.error ? [] : factionEventsRes.data || [],
   };
 }
 
@@ -179,6 +265,8 @@ export function subscribeToObservatory({
   onRelationUpsert,
   onEventInsert,
   onApplauseUpsert,
+  onFactionUpsert,
+  onFactionLawUpsert,
 }) {
   if (!supabase) return () => {};
 
@@ -230,6 +318,22 @@ export function subscribeToObservatory({
       (payload) => {
         const clean = pickColumns(payload.new, ALLOWED_APPLAUSE_KEYS);
         if (clean && onApplauseUpsert) onApplauseUpsert(clean);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'factions' },
+      (payload) => {
+        const clean = pickColumns(payload.new, ALLOWED_FACTION_KEYS);
+        if (clean && clean.id && onFactionUpsert) onFactionUpsert(clean);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'faction_laws' },
+      (payload) => {
+        const clean = pickColumns(payload.new, ALLOWED_FACTION_LAW_KEYS);
+        if (clean && clean.id && onFactionLawUpsert) onFactionLawUpsert(clean);
       }
     )
     .subscribe();

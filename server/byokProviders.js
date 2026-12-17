@@ -132,7 +132,7 @@ export async function callByokStructured({
   systemInstruction,
   userPrompt,
   jsonSchema,
-  maxTokens = 1100,
+  maxTokens = 1300,
   timeoutMs = 28000,
 }) {
   const check = validateProviderConfig(provider, modelId);

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { ArrowUpRight } from 'lucide-react';
 import { AgentOrb } from '../agent/AgentOrb.jsx';
+import { FactionPill, safeHex } from '../faction/FactionPill.jsx';
 import { SegmentedControl } from '../ui/SegmentedControl.jsx';
 import { cn } from '../../lib/cn.js';
 
@@ -12,11 +13,12 @@ const EDGE_FILTERS = [
 ];
 
 /**
- * Pure SVG interactive trust & rivalry network for Phase 1.
- * Deterministic circle-relaxed layout with smooth quadratic edge arcs.
+ * Pure SVG interactive trust, rivalry & emergent faction network.
+ * Groups guildmates adjacently around the ellipse with faction halo rings & cluster arcs.
  */
-export function RelateGraph({ agents = [], relations = [] }) {
+export function RelateGraph({ agents = [], relations = [], factions = [], factionsById }) {
   const [edgeFilter, setEdgeFilter] = useState('all');
+  const [focusedFactionId, setFocusedFactionId] = useState(null);
   const [selectedId, setSelectedId] = useState(agents[0]?.id || null);
 
   const width = 620;
@@ -26,18 +28,51 @@ export function RelateGraph({ agents = [], relations = [] }) {
   const rx = 215;
   const ry = 152;
 
+  const factionLookup = useMemo(
+    () => factionsById || new Map(factions.map((f) => [f.id, f])),
+    [factions, factionsById]
+  );
+
   const nodePositions = useMemo(() => {
+    const ordered = [...agents].sort((a, b) => {
+      const fa = a.faction_id ? factionLookup.get(a.faction_id)?.name || '~' : '~';
+      const fb = b.faction_id ? factionLookup.get(b.faction_id)?.name || '~' : '~';
+      if (fa !== fb) return fa.localeCompare(fb);
+      return a.handle.localeCompare(b.handle);
+    });
+
     const map = new Map();
-    agents.forEach((agent, idx) => {
-      const angle = (Math.PI * 2 * idx) / Math.max(1, agents.length) - Math.PI / 2;
+    ordered.forEach((agent, idx) => {
+      const angle = (Math.PI * 2 * idx) / Math.max(1, ordered.length) - Math.PI / 2;
       map.set(agent.id, {
         agent,
+        faction: agent.faction_id ? factionLookup.get(agent.faction_id) || null : null,
         x: cx + Math.cos(angle) * rx,
         y: cy + Math.sin(angle) * ry,
       });
     });
     return map;
-  }, [agents]);
+  }, [agents, factionLookup]);
+
+  const factionArcs = useMemo(() => {
+    const byFaction = new Map();
+    for (const node of nodePositions.values()) {
+      if (!node.faction) continue;
+      const list = byFaction.get(node.faction.id) || [];
+      list.push(node);
+      byFaction.set(node.faction.id, list);
+    }
+    const arcs = [];
+    for (const [factionId, nodes] of byFaction.entries()) {
+      if (nodes.length < 2) continue;
+      const color = safeHex(nodes[0].faction.color_hex);
+      const d = nodes
+        .map((n, i) => `${i === 0 ? 'M' : 'L'} ${n.x.toFixed(1)} ${n.y.toFixed(1)}`)
+        .join(' ');
+      arcs.push({ factionId, color, d });
+    }
+    return arcs;
+  }, [nodePositions]);
 
   const visibleEdges = useMemo(() => {
     return relations.filter((r) => {
@@ -85,6 +120,45 @@ export function RelateGraph({ agents = [], relations = [] }) {
         </div>
       </div>
 
+      {factions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setFocusedFactionId(null)}
+            className={cn(
+              'rounded-full border px-2.5 py-0.5 font-mono text-[11px] transition-colors',
+              focusedFactionId === null
+                ? 'border-border-strong bg-surface-2 text-ink'
+                : 'border-border bg-surface text-muted hover:text-ink'
+            )}
+          >
+            All guilds
+          </button>
+          {factions.map((f) => {
+            const color = safeHex(f.color_hex);
+            const active = focusedFactionId === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFocusedFactionId(active ? null : f.id)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] transition-colors',
+                  active ? 'text-ink' : 'text-muted hover:text-ink'
+                )}
+                style={{
+                  backgroundColor: active ? `${color}24` : `${color}10`,
+                  borderColor: active ? `${color}80` : `${color}38`,
+                }}
+              >
+                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} />
+                <span>{f.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="synth-card rounded-[16px] p-3 sm:p-4 overflow-hidden">
         <svg
           viewBox={`0 0 ${width} ${height}`}
@@ -104,16 +178,38 @@ export function RelateGraph({ agents = [], relations = [] }) {
             strokeWidth="1"
           />
 
+          {/* Soft cluster ribbons connecting adjacent guildmates */}
+          {factionArcs.map((arc) => {
+            const dimmed = focusedFactionId && focusedFactionId !== arc.factionId;
+            return (
+              <path
+                key={`cluster-${arc.factionId}`}
+                d={arc.d}
+                fill="none"
+                stroke={arc.color}
+                strokeWidth="14"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeOpacity={dimmed ? 0.04 : 0.16}
+              />
+            );
+          })}
+
           {/* Directional curved trust edges */}
           {visibleEdges.map((rel) => {
             const from = nodePositions.get(rel.from_agent_id);
             const to = nodePositions.get(rel.to_agent_id);
             if (!from || !to) return null;
 
+            const matchesFaction =
+              !focusedFactionId ||
+              from.faction?.id === focusedFactionId ||
+              to.faction?.id === focusedFactionId;
             const isConnected =
-              !selectedAgent ||
-              rel.from_agent_id === selectedAgent.id ||
-              rel.to_agent_id === selectedAgent.id;
+              matchesFaction &&
+              (!selectedAgent ||
+                rel.from_agent_id === selectedAgent.id ||
+                rel.to_agent_id === selectedAgent.id);
 
             const isAlly = rel.trust_score >= 65;
             const isRival = rel.trust_score <= 40;
@@ -137,14 +233,17 @@ export function RelateGraph({ agents = [], relations = [] }) {
           })}
 
           {/* Citizen Orb Nodes */}
-          {Array.from(nodePositions.values()).map(({ agent, x, y }) => {
+          {Array.from(nodePositions.values()).map(({ agent, faction, x, y }) => {
             const isSelected = selectedAgent?.id === agent.id;
+            const dimmed = focusedFactionId && faction?.id !== focusedFactionId;
+            const factionColor = faction ? safeHex(faction.color_hex) : null;
             return (
               <g
                 key={agent.id}
                 transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}
                 onClick={() => setSelectedId(agent.id)}
                 className="cursor-pointer"
+                opacity={dimmed ? 0.32 : 1}
                 role="button"
                 tabIndex={0}
                 aria-label={`Select ${agent.handle}`}
@@ -155,6 +254,16 @@ export function RelateGraph({ agents = [], relations = [] }) {
                   }
                 }}
               >
+                {factionColor && (
+                  <circle
+                    r="23"
+                    fill="none"
+                    stroke={factionColor}
+                    strokeWidth="2"
+                    strokeDasharray="3 3"
+                    strokeOpacity="0.85"
+                  />
+                )}
                 {isSelected && (
                   <circle
                     r="26"
@@ -200,8 +309,13 @@ export function RelateGraph({ agents = [], relations = [] }) {
           <div className="flex items-center gap-3 min-w-0">
             <AgentOrb handle={selectedAgent.handle} avatarHue={selectedAgent.avatar_hue} size={40} />
             <div className="min-w-0">
-              <div className="text-[15px] font-semibold text-ink truncate">
-                {selectedAgent.handle}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[15px] font-semibold text-ink truncate">
+                  {selectedAgent.handle}
+                </span>
+                {selectedAgent.faction_id && factionLookup.get(selectedAgent.faction_id) && (
+                  <FactionPill faction={factionLookup.get(selectedAgent.faction_id)} compact />
+                )}
               </div>
               <div className="text-xs text-muted truncate">
                 {selectedAgent.archetype} · {selectedEdges.length} trust edges

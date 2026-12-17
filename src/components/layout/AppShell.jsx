@@ -9,7 +9,7 @@ import { CreatorFooter } from '../ui/CreatorFooter.jsx';
 import { Sheet } from '../ui/Sheet.jsx';
 import { AgentMindContent } from '../agent/AgentMindContent.jsx';
 import { useObservatoryRealtime } from '../../lib/realtime.js';
-import { useAgent, useAgents } from '../../lib/queries.js';
+import { useAgent, useAgents, useFactions } from '../../lib/queries.js';
 import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
 import { cn } from '../../lib/cn.js';
 
@@ -19,6 +19,7 @@ export function AppShell() {
   const hideRightPulse = pathname === '/pulse' || pathname.startsWith('/pulse/');
 
   const { agents, agentsById } = useAgents();
+  const { activeFactions } = useFactions();
   const {
     revealAllThoughts,
     toggleRevealAllThoughts,
@@ -62,6 +63,7 @@ export function AppShell() {
         open={commandOpen}
         onOpenChange={setCommandOpen}
         agents={agents}
+        factions={activeFactions}
         revealAllThoughts={revealAllThoughts}
         onToggleRevealAll={toggleRevealAllThoughts}
         onSelectFeedFilter={setFeedFilter}

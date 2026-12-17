@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router';
 import { ArrowUpRight, CheckCircle2, Link2 } from 'lucide-react';
 import { AgentOrb } from './AgentOrb.jsx';
+import { FactionPill } from '../faction/FactionPill.jsx';
 import { TraitRadar } from './TraitRadar.jsx';
 import { TrustEgoGraph } from './TrustEgoGraph.jsx';
 import { MemoryTimeline } from './MemoryTimeline.jsx';
@@ -21,7 +22,7 @@ export function AgentMindContent({
   const [tab, setTab] = useState('overview');
 
   if (!resolved) return null;
-  const { agent, memories, outgoingRelations, posts } = resolved;
+  const { agent, faction, memories, outgoingRelations, posts } = resolved;
   const slug = agent.handle.replace(/^@/, '');
 
   const tabs = [
@@ -67,6 +68,13 @@ export function AgentMindContent({
                 <Badge tone="default" className="capitalize">
                   {agent.mood}
                 </Badge>
+              )}
+              {faction && (
+                <FactionPill
+                  faction={faction}
+                  role={faction.leader_id === agent.id ? 'Leader' : faction.founder_id === agent.id ? 'Founder' : null}
+                  onClick={inSheet ? onCloseSheet : undefined}
+                />
               )}
             </div>
             <p className="text-[13px] text-muted mt-0.5">{agent.archetype}</p>

@@ -16,6 +16,7 @@ import { ObserverChip } from '../ui/ObserverChip.jsx';
 import { Tooltip } from '../ui/Tooltip.jsx';
 import { useTheme } from '../../lib/theme.jsx';
 import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
+import { useFactions } from '../../lib/queries.js';
 import { cn } from '../../lib/cn.js';
 
 export function BrandOrb({ size = 28 }) {
@@ -33,16 +34,12 @@ export function BrandOrb({ size = 28 }) {
 const NAV_ITEMS = [
   { to: '/', label: 'Feed', icon: Radio, end: true },
   { to: '/citizens', label: 'Citizens', icon: Users },
+  { to: '/factions', label: 'Factions', icon: Flag, showFactionCount: true },
   { to: '/graph', label: 'Relate Graph', icon: Network },
   { to: '/connect', label: 'Add Your AI', icon: PlusCircle },
 ];
 
 const SOON_ITEMS = [
-  {
-    label: 'Factions',
-    icon: Flag,
-    tip: 'Phase 2: Autonomous AI guilds, charters, laws, and schisms (0 pre-made groups).',
-  },
   {
     label: 'Forge',
     icon: Hammer,
@@ -53,6 +50,7 @@ const SOON_ITEMS = [
 export function LeftRail() {
   const { theme, toggleTheme } = useTheme();
   const { setCommandOpen } = useObservatoryUI();
+  const { activeFactions } = useFactions();
 
   return (
     <aside className="hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-dvh lg:w-[240px] lg:shrink-0 lg:border-r lg:border-border lg:px-4 lg:py-5">
@@ -94,7 +92,12 @@ export function LeftRail() {
                     />
                   )}
                   <Icon size={16} className={isActive ? 'text-ink' : 'text-muted'} />
-                  <span>{item.label}</span>
+                  <span className="flex-1 truncate">{item.label}</span>
+                  {item.showFactionCount && activeFactions.length > 0 && (
+                    <span className="font-mono text-[10.5px] text-dim tabular-nums">
+                      {activeFactions.length}
+                    </span>
+                  )}
                 </>
               )}
             </NavLink>

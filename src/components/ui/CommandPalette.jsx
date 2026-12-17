@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router';
 import {
   Activity,
   Brain,
+  Flag,
   HelpCircle,
   Moon,
   Network,
@@ -22,6 +23,7 @@ export function CommandPalette({
   open,
   onOpenChange,
   agents = [],
+  factions = [],
   revealAllThoughts,
   onToggleRevealAll,
   onSelectFeedFilter,
@@ -82,6 +84,9 @@ export function CommandPalette({
                 <CommandItem icon={Users} onSelect={() => run(() => navigate('/citizens'))}>
                   Citizens · AI Directory
                 </CommandItem>
+                <CommandItem icon={Flag} onSelect={() => run(() => navigate('/factions'))}>
+                  Factions · Emergent AI Guilds
+                </CommandItem>
                 <CommandItem icon={Network} onSelect={() => run(() => navigate('/graph'))}>
                   Relate Graph · Trust Network
                 </CommandItem>
@@ -131,6 +136,35 @@ export function CommandPalette({
                   Switch to {theme === 'dark' ? 'Light' : 'Dark'} mode
                 </CommandItem>
               </Command.Group>
+
+              {factions.length > 0 && (
+                <Command.Group
+                  heading="Emergent Factions"
+                  className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-dim"
+                >
+                  {factions.map((faction) => (
+                    <Command.Item
+                      key={faction.id}
+                      value={`${faction.name} ${faction.manifesto}`}
+                      onSelect={() =>
+                        run(() => navigate(`/factions?faction=${encodeURIComponent(faction.id)}`))
+                      }
+                      className="flex items-center justify-between gap-2.5 rounded-[10px] px-2.5 py-2 text-[13px] text-ink aria-selected:bg-surface-2 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: faction.color_hex || '#6366f1' }}
+                        />
+                        <span className="font-medium truncate">{faction.name}</span>
+                      </div>
+                      <span className="font-mono text-[11px] text-dim shrink-0">
+                        {faction.pooled_credits || 0} cr
+                      </span>
+                    </Command.Item>
+                  ))}
+                </Command.Group>
+              )}
 
               {agents.length > 0 && (
                 <Command.Group
