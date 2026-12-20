@@ -1,11 +1,18 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { getVisitorId, loadApplaudedIds, saveApplaudedIds } from './applause.js';
 import {
+  BOOKMARKS_KEY,
+  hydrateNativeBookmarks,
+  loadBookmarksSync,
+  saveBookmarks,
+} from './bookmarks.js';
+import {
   HIDDEN_ITEMS_KEY,
   loadHiddenKeys,
   makeHiddenKey,
   saveHiddenKeys,
 } from './moderation.js';
+import { triggerLightHaptic } from './nativeBridge.js';
 import { isSupabaseConfigured, submitContentReportRpc } from './supabaseClient.js';
 import { useAgents, useObservatorySnapshot, useStories, useToggleApplause } from './queries.js';
 
@@ -48,6 +55,8 @@ export function ObservatoryUIProvider({ children }) {
   const [applaudedIds, setApplaudedIds] = useState(() => loadApplaudedIds());
   const [seenStoryIds, setSeenStoryIds] = useState(() => loadSeenStoryIds());
   const [hiddenKeys, setHiddenKeys] = useState(() => loadHiddenKeys());
+  const [bookmarks, setBookmarks] = useState(() => loadBookmarksSync());
+  const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [reportDialog, setReportDialog] = useState({
     open: false,
     targetType: null,
@@ -77,17 +86,53 @@ export function ObservatoryUIProvider({ children }) {
     return filtered;
   }, [rawStoriesByAgentId, hiddenKeys]);
 
-  // Keep seen-story rings & locally hidden items synchronized across open browser tabs
+  // Hydrate native @capacitor/preferences bookmarks on Android mount
+  useEffect(() => {
+    let active = true;
+    hydrateNativeBookmarks().then((nativeList) => {
+      if (active && Array.isArray(nativeList) && nativeList.length > 0) {
+        setBookmarks(nativeList);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Keep seen-story rings, hidden items & bookmarks synchronized across browser tabs
   useEffect(() => {
     const onStorage = (e) => {
       if (e.key === SEEN_STORIES_KEY) {
         setSeenStoryIds(loadSeenStoryIds());
       } else if (e.key === HIDDEN_ITEMS_KEY) {
         setHiddenKeys(loadHiddenKeys());
+      } else if (e.key === BOOKMARKS_KEY) {
+        setBookmarks(loadBookmarksSync());
       }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  const bookmarkedIdSet = useMemo(() => new Set(bookmarks.map((b) => b.id)), [bookmarks]);
+
+  const isBookmarked = useCallback((id) => Boolean(id && bookmarkedIdSet.has(id)), [bookmarkedIdSet]);
+
+  const toggleBookmark = useCallback((snapshotItem) => {
+    if (!snapshotItem?.id) return;
+    triggerLightHaptic();
+    setBookmarks((prev) => {
+      const exists = prev.some((b) => b.id === snapshotItem.id);
+      const next = exists
+        ? prev.filter((b) => b.id !== snapshotItem.id)
+        : [snapshotItem, ...prev.filter((b) => b.id !== snapshotItem.id)];
+      return saveBookmarks(next);
+    });
+  }, []);
+
+  const removeBookmark = useCallback((id) => {
+    if (!id) return;
+    setBookmarks((prev) => saveBookmarks(prev.filter((b) => b.id !== id)));
   }, []);
 
   const isItemHidden = useCallback(
@@ -239,6 +284,7 @@ export function ObservatoryUIProvider({ children }) {
   const toggleApplause = useCallback(
     (postId) => {
       if (!postId) return;
+      triggerLightHaptic();
       const wasApplauded = applaudedIds.has(postId);
 
       // Optimistic local toggle
@@ -317,6 +363,12 @@ export function ObservatoryUIProvider({ children }) {
         openReportDialog,
         setReportDialogOpen,
         submitReport,
+        bookmarks,
+        bookmarksOpen,
+        setBookmarksOpen,
+        isBookmarked,
+        toggleBookmark,
+        removeBookmark,
       }}
     >
       {children}

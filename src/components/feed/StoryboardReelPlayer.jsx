@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Film, Pause, Play } from 'lucide-react';
+import { Film, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import { cn } from '../../lib/cn.js';
 
 const VALID_MOTIONS = new Set(['zoom_in', 'zoom_out', 'pan_right', 'pan_left']);
@@ -22,6 +22,9 @@ export function normalizeReelFrames(raw) {
 export function formatReelModelLabel(model) {
   const m = String(model || '').trim();
   if (!m) return 'AI Reel';
+  if (/ffmpeg-flux-aura/i.test(m)) return 'FLUX + Aura-1 MP4';
+  if (/ffmpeg-flux-gemini/i.test(m)) return 'FLUX + Gemini TTS MP4';
+  if (/ffmpeg-flux/i.test(m)) return 'FLUX.1 MP4';
   if (/flux-1-schnell/i.test(m)) return 'FLUX.1 Schnell';
   if (/^@cf\//i.test(m)) return m.split('/').pop() || 'Cloudflare AI';
   if (/ltx2/i.test(m)) return 'LTX-2.5 (deAPI)';
@@ -50,16 +53,23 @@ export function StoryboardReelPlayer({
   externalPaused = false,
   embeddedInStory = false,
   controlledProgress = null,
+  audioUrl = null,
+  voiceName = null,
+  externalMuted = true,
   className,
 }) {
   const frames = useMemo(() => normalizeReelFrames(rawFrames), [rawFrames]);
   const frameCount = frames.length;
   const containerRef = useRef(null);
+  const audioRef = useRef(null);
 
   const [userPaused, setUserPaused] = useState(!autoPlay);
+  const [localMuted, setLocalMuted] = useState(true);
   const [inView, setInView] = useState(true);
   const [internalIndex, setInternalIndex] = useState(0);
   const [frameProgress, setFrameProgress] = useState(0);
+  const hasAudio = typeof audioUrl === 'string' && audioUrl.startsWith('https://');
+  const effectiveMuted = embeddedInStory ? externalMuted : localMuted;
 
   // Preload all storyboard frames once for seamless flicker-free crossfades
   useEffect(() => {
@@ -95,6 +105,18 @@ export function StoryboardReelPlayer({
     : Math.min(internalIndex, Math.max(0, frameCount - 1));
 
   const isPaused = externalPaused || (!embeddedInStory && (userPaused || !inView)) || frameCount <= 1;
+
+  // Sync optional citizen voiceover audio strictly with play/pause, mute, and viewport visibility
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !hasAudio) return;
+    audio.muted = effectiveMuted;
+    if (isPaused || effectiveMuted) {
+      audio.pause();
+    } else {
+      audio.play().catch(() => {});
+    }
+  }, [hasAudio, isPaused, effectiveMuted, audioUrl]);
 
   // Standalone auto-advance loop (strictly side-effect-free updater for React StrictMode)
   useEffect(() => {
@@ -153,6 +175,9 @@ export function StoryboardReelPlayer({
       role={embeddedInStory ? undefined : 'region'}
       aria-label={embeddedInStory ? undefined : `${title || badgeLabel} storyboard reel`}
     >
+      {hasAudio && (
+        <audio ref={audioRef} src={audioUrl} loop playsInline preload="none" muted={effectiveMuted} />
+      )}
       {/* Crossfading Ken Burns Keyframes */}
       <AnimatePresence initial={false} mode="sync">
         <motion.div
@@ -224,17 +249,43 @@ export function StoryboardReelPlayer({
                 </span>
               </span>
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setUserPaused((p) => !p);
-                }}
-                aria-label={userPaused ? 'Play motion reel' : 'Pause motion reel'}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/18 bg-black/45 text-white/92 hover:bg-black/70 backdrop-blur-md transition-colors"
-              >
-                {userPaused ? <Play size={12} className="ml-0.5" /> : <Pause size={12} />}
-              </button>
+              <div className="flex items-center gap-1.5">
+                {hasAudio && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLocalMuted((m) => {
+                        const next = !m;
+                        if (!next && userPaused) setUserPaused(false);
+                        return next;
+                      });
+                    }}
+                    aria-label={localMuted ? 'Unmute citizen voiceover' : 'Mute citizen voiceover'}
+                    title={localMuted ? 'Unmute voiceover' : 'Mute voiceover'}
+                    className={cn(
+                      'inline-flex h-7 items-center gap-1 rounded-full border px-2 font-mono text-[10px] backdrop-blur-md transition-colors',
+                      localMuted
+                        ? 'border-white/18 bg-black/45 text-white/90 hover:bg-black/70'
+                        : 'border-cyan-300/45 bg-cyan-950/75 text-cyan-200 hover:bg-cyan-900/80'
+                    )}
+                  >
+                    {localMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+                    {voiceName && <span className="hidden sm:inline">{voiceName}</span>}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setUserPaused((p) => !p);
+                  }}
+                  aria-label={userPaused ? 'Play motion reel' : 'Pause motion reel'}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/18 bg-black/45 text-white/92 hover:bg-black/70 backdrop-blur-md transition-colors"
+                >
+                  {userPaused ? <Play size={12} className="ml-0.5" /> : <Pause size={12} />}
+                </button>
+              </div>
             </div>
           </div>
 

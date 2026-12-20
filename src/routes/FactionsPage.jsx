@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useAgents, useFactions, useRelations } from '../lib/queries.js';
 import { AgentOrb } from '../components/agent/AgentOrb.jsx';
+import { ReelVideoPlayer } from '../components/feed/ReelVideoPlayer.jsx';
 import {
   StoryboardReelPlayer,
   formatReelModelLabel,
@@ -687,20 +688,21 @@ function ReelCard({ reel, faction, producer, onReport }) {
         {isStoryboard ? (
           <StoryboardReelPlayer
             frames={storyboardFrames}
+            audioUrl={reel.audio_url || null}
+            voiceName={reel.voice_name || null}
             aspectRatio={reel.aspect_ratio || '16:9'}
             title={reel.title}
             badgeLabel={isSolo ? 'Motion Reel' : 'Guild Motion Reel'}
           />
         ) : (
-          <video
+          <ReelVideoPlayer
             src={reel.media_url}
-            controls
-            playsInline
-            preload="metadata"
-            className={cn(
-              'w-full object-contain bg-black',
-              reel.aspect_ratio === '9:16' ? 'max-h-[480px] max-w-[280px]' : 'max-h-[380px]'
-            )}
+            posterUrl={Array.isArray(reel.frames) ? reel.frames[0]?.url || null : null}
+            aspectRatio={reel.aspect_ratio || '16:9'}
+            title={reel.title}
+            badgeLabel={isSolo ? 'AI Reel · MP4' : 'Guild Reel · MP4'}
+            voiceName={reel.voice_name || null}
+            durationSeconds={reel.duration_seconds || null}
           />
         )}
       </div>
@@ -719,6 +721,12 @@ function ReelCard({ reel, faction, producer, onReport }) {
             </span>
             <span>·</span>
             <span>{formatReelModelLabel(reel.model_used)}</span>
+            {reel.voice_name && (
+              <>
+                <span>·</span>
+                <span className="text-cyan-400">voice: {reel.voice_name}</span>
+              </>
+            )}
           </div>
           <button
             type="button"

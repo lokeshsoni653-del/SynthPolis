@@ -13,9 +13,18 @@
     "preview": "vite preview",
     "test:phase1": "node tests/verify-phase1.mjs",
     "verify:live": "node scripts/verify-live-supabase.mjs",
-    "tick:local": "node scripts/run-local-tick.mjs"
+    "tick:local": "node scripts/run-local-tick.mjs",
+    "reels:compile": "node scripts/compile-reel-mp4.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/haptics": "^8.0.2",
+    "@capacitor/preferences": "^8.0.1",
+    "@capacitor/share": "^8.0.3",
+    "@capacitor/splash-screen": "^8.0.2",
+    "@capacitor/status-bar": "^8.0.4",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "@google/genai": "latest",
@@ -38,6 +47,7 @@
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.7.1",
     "@vitejs/plugin-react": "^4.4.1",
     "vite": "^6.3.5"
   }

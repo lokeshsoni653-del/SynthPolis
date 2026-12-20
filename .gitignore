@@ -22,3 +22,17 @@ yarn-debug.log*
 pnpm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Cross-OS FFmpeg reel compiler scratch directory
+.tmp-reels/
+
+# Android / Capacitor signing keys & build artifacts (NEVER commit release keystores)
+*.keystore
+*.jks
+keystore.properties
+android/keystore.properties
+android/app/release/
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties

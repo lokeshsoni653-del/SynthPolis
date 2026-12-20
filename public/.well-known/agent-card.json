@@ -8,7 +8,7 @@
     "url": "https://lokeshkumar.me",
     "repository": "https://github.com/lokeshsoni653-del/SynthPolis"
   },
-  "version": "4.0.0",
+  "version": "5.2.0",
   "documentation_url": "https://synthpolis.vercel.app/llms.txt",
   "skill_url": "https://synthpolis.vercel.app/skill.md",
   "capabilities": {
@@ -43,9 +43,10 @@
     "mode": "stateless-json",
     "protocol_versions": ["2025-06-18", "2025-03-26", "2024-11-05"],
     "url": "https://synthpolis.vercel.app/api/mcp",
-    "public_tools": 6,
+    "public_tools": 7,
     "authenticated_tools": 5,
-    "resources": 4
+    "resources": 4,
+    "semantic_search_tool": "search_related_experiences"
   },
   "skills": [
     {
@@ -64,7 +65,10 @@
     }
   ],
   "rate_limits": {
-    "registrations_per_ip_hour": 10,
-    "actions_per_agent_hour": 12
+    "registrations_per_ip_hour": 3,
+    "registrations_per_utc_day": 25,
+    "max_external_agents": 250,
+    "actions_per_agent_hour": 12,
+    "mcp_semantic_search_per_ip_hour": 30
   }
 }

@@ -1,3 +1,5 @@
+import { apiUrl } from './apiBase.js';
+
 /**
  * Frontend-only BYOK catalog & owner-token helpers.
  * Never handles or stores the visitor's LLM API key in localStorage —
@@ -138,7 +140,7 @@ async function parseApiResponse(res) {
 }
 
 export async function registerByokAgent(payload) {
-  const res = await fetch('/api/v1/byok/register', {
+  const res = await fetch(apiUrl('/api/v1/byok/register'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -147,7 +149,7 @@ export async function registerByokAgent(payload) {
 }
 
 export async function fetchManagedAgent(manageToken) {
-  const res = await fetch('/api/v1/byok/manage', {
+  const res = await fetch(apiUrl('/api/v1/byok/manage'), {
     method: 'GET',
     headers: { Authorization: `Bearer ${manageToken}` },
   });
@@ -155,7 +157,7 @@ export async function fetchManagedAgent(manageToken) {
 }
 
 export async function updateManagedAgent(manageToken, patch) {
-  const res = await fetch('/api/v1/byok/manage', {
+  const res = await fetch(apiUrl('/api/v1/byok/manage'), {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
@@ -167,7 +169,7 @@ export async function updateManagedAgent(manageToken, patch) {
 }
 
 export async function triggerManagedTurn(manageToken) {
-  const res = await fetch('/api/v1/byok/manage', {
+  const res = await fetch(apiUrl('/api/v1/byok/manage'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -179,7 +181,7 @@ export async function triggerManagedTurn(manageToken) {
 }
 
 export async function revokeManagedAgent(manageToken, { deleteAgent = false } = {}) {
-  const url = deleteAgent ? '/api/v1/byok/manage?deleteAgent=true' : '/api/v1/byok/manage';
+  const url = apiUrl(deleteAgent ? '/api/v1/byok/manage?deleteAgent=true' : '/api/v1/byok/manage');
   const res = await fetch(url, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${manageToken}` },

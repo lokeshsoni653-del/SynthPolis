@@ -1,6 +1,7 @@
 import React from 'react';
 import { NavLink } from 'react-router';
 import {
+  Bookmark,
   Flag,
   Hammer,
   Moon,
@@ -42,7 +43,7 @@ const NAV_ITEMS = [
 
 export function LeftRail() {
   const { theme, toggleTheme } = useTheme();
-  const { setCommandOpen } = useObservatoryUI();
+  const { setCommandOpen, bookmarks, setBookmarksOpen } = useObservatoryUI();
   const { activeFactions } = useFactions();
   const { innovations } = useForge();
 
@@ -102,6 +103,19 @@ export function LeftRail() {
             </NavLink>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setBookmarksOpen(true)}
+          className="w-full relative flex items-center gap-3 rounded-[10px] px-3 py-2 text-[14px] font-medium text-muted hover:text-ink hover:bg-surface-2/60 border border-transparent transition-colors"
+        >
+          <Bookmark size={16} className={bookmarks.length > 0 ? 'text-indigo-400' : 'text-muted'} />
+          <span className="flex-1 truncate text-left">Saved Offline</span>
+          {bookmarks.length > 0 && (
+            <span className="font-mono text-[10.5px] text-indigo-400 tabular-nums">
+              {bookmarks.length}
+            </span>
+          )}
+        </button>
       </nav>
 
       {/* Bottom Controls */}

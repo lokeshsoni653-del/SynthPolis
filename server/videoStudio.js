@@ -15,6 +15,7 @@ import {
 } from './mediaStudio.js';
 import { sanitizePII } from './piiSanitizer.js';
 import { neutralizeUntrustedText } from './promptGuard.js';
+import { createAndStoreCitizenVoiceover } from './ttsStudio.js';
 
 /**
  * SynthPolis Hybrid 3-Tier Video & Motion Storyboard Studio.
@@ -68,7 +69,7 @@ export const VIDEO_RULES = Object.freeze({
   )
     ? String(process.env.SYNTHPOLIS_VIDEO_RESOLUTION).trim()
     : '720p',
-  MAX_VIDEO_BYTES: 45 * 1024 * 1024, // strictly below Supabase Free 50 MiB limit
+  MAX_VIDEO_BYTES: 5 * 1024 * 1024, // strictly capped at 5 MiB to protect Supabase Free egress
   ALLOWED_MIME_TYPES: Object.freeze(['video/mp4', 'video/webm']),
   ALLOWED_ASPECT_RATIOS: Object.freeze(['16:9', '9:16']),
 });
@@ -1007,6 +1008,8 @@ export async function createAndStoreVideoReel(
     generateDeApiImpl = generateVideoWithDeApi,
     generateFrameImpl = generateImageWithCloudflare,
     embedImpl = generateMultimodalEmbedding768,
+    generateVoiceoverImpl = createAndStoreCitizenVoiceover,
+    skipVoiceover = false,
   } = {}
 ) {
   const cleanPrompt = sanitizeVideoPrompt(videoPrompt);
@@ -1282,6 +1285,29 @@ export async function createAndStoreVideoReel(
         ? [agent.handle]
         : [];
 
+  // Attach non-fatal citizen AI voiceover ($0 daily-renewing Cloudflare Aura-1 -> Gemini TTS)
+  let audioUrl = null;
+  let voiceName = null;
+  let transcript = null;
+  if (!skipVoiceover && !isByok && typeof generateVoiceoverImpl === 'function') {
+    try {
+      const vo = await generateVoiceoverImpl(supabase, {
+        ownerKey,
+        handle: agent?.handle || '',
+        title: cleanTitle,
+        publicContent,
+        frames: result.frames,
+      });
+      if (vo?.ok && vo.audioUrl) {
+        audioUrl = vo.audioUrl;
+        voiceName = vo.voiceName || null;
+        transcript = vo.transcript || null;
+      }
+    } catch (voErr) {
+      console.warn(`[VideoStudio] Non-fatal voiceover error for ${ownerLabel}:`, voErr?.message);
+    }
+  }
+
   return {
     ok: true,
     scope,
@@ -1305,6 +1331,9 @@ export async function createAndStoreVideoReel(
     resolution: result.resolution,
     modelUsed: result.modelUsed,
     frames: result.frames,
+    audioUrl,
+    voiceName,
+    transcript,
     multimodalVector: result.multimodalVector,
     contributorHandles,
   };

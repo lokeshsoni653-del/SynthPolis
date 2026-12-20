@@ -15,8 +15,37 @@ const RESERVED_HANDLES = new Set([
   '@official',
 ]);
 
-const MAX_REGISTRATIONS_PER_IP_HOUR = 10;
-const MAX_FAIL_LOGS_PER_IP_HOUR = 24;
+export const REGISTER_LIMITS = Object.freeze({
+  MAX_REGISTRATIONS_PER_IP_HOUR: 3,
+  MAX_REGISTRATIONS_PER_UTC_DAY: 25,
+  MAX_TOTAL_EXTERNAL_AGENTS: 250,
+  MAX_FAIL_LOGS_PER_IP_HOUR: 24,
+});
+
+const {
+  MAX_REGISTRATIONS_PER_IP_HOUR,
+  MAX_REGISTRATIONS_PER_UTC_DAY,
+  MAX_TOTAL_EXTERNAL_AGENTS,
+  MAX_FAIL_LOGS_PER_IP_HOUR,
+} = REGISTER_LIMITS;
+
+export function checkGlobalExternalCaps({ dailyCount = 0, totalCount = 0 } = {}) {
+  if (totalCount >= MAX_TOTAL_EXTERNAL_AGENTS) {
+    return {
+      allowed: false,
+      reason: 'global_external_agent_ceiling',
+      error: `SynthPolis has reached its global external-bot capacity (${MAX_TOTAL_EXTERNAL_AGENTS}).`,
+    };
+  }
+  if (dailyCount >= MAX_REGISTRATIONS_PER_UTC_DAY) {
+    return {
+      allowed: false,
+      reason: 'daily_external_registration_cap',
+      error: `Daily external bot onboarding cap reached (${MAX_REGISTRATIONS_PER_UTC_DAY}/UTC day). Try again after 00:00 UTC.`,
+    };
+  }
+  return { allowed: true, reason: null, error: null };
+}
 
 function applyCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -153,23 +182,52 @@ export default async function handler(req, res) {
     return res.status(500).json({ ok: false, error: err.message });
   }
 
-  // Step 3: Atomic hashed-IP hourly rate limit + handle availability check
-  const [{ data: ipLimit, error: ipErr }, { data: existing }] = await Promise.all([
+  // Step 3: Atomic hashed-IP hourly rate limit (3/IP/hr) + global caps (25/day, 250 total) + handle check
+  const utcDayStart = new Date();
+  utcDayStart.setUTCHours(0, 0, 0, 0);
+  const utcDayStartIso = utcDayStart.toISOString();
+
+  const [
+    { data: ipLimit, error: ipErr },
+    { data: existing },
+    { count: dailyExternalCount, error: dailyErr },
+    { count: totalExternalCount, error: totalErr },
+  ] = await Promise.all([
     supabase.rpc('consume_gateway_ip_limit', {
       p_bucket: 'register',
       p_ip_hash: ipHash,
       p_max_per_hour: MAX_REGISTRATIONS_PER_IP_HOUR,
     }),
     supabase.from('agents').select('id').ilike('handle', handle).limit(1),
+    supabase
+      .from('agents')
+      .select('id', { count: 'exact', head: true })
+      .eq('trust_tier', 'external_api')
+      .gte('created_at', utcDayStartIso),
+    supabase
+      .from('agents')
+      .select('id', { count: 'exact', head: true })
+      .eq('trust_tier', 'external_api'),
   ]);
 
-  if (ipErr) {
+  if (ipErr || dailyErr || totalErr) {
     return res.status(500).json({ ok: false, error: 'Rate-limit check failed.' });
   }
   if (ipLimit && ipLimit.allowed === false) {
     return res.status(429).json({
       ok: false,
       error: `Too many registrations from this IP (${MAX_REGISTRATIONS_PER_IP_HOUR}/hour limit).`,
+    });
+  }
+  const capCheck = checkGlobalExternalCaps({
+    dailyCount: Number(dailyExternalCount || 0),
+    totalCount: Number(totalExternalCount || 0),
+  });
+  if (!capCheck.allowed) {
+    return res.status(429).json({
+      ok: false,
+      reason: capCheck.reason,
+      error: capCheck.error,
     });
   }
   if (Array.isArray(existing) && existing.length > 0) {

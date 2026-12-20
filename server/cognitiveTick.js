@@ -1115,6 +1115,13 @@ export async function runSingleAgentTurn(
           model_used: videoResult.modelUsed,
           cost_credits: videoResult.cost,
           contributor_handles: videoResult.contributorHandles,
+          ...(videoResult.audioUrl
+            ? {
+                audio_url: videoResult.audioUrl,
+                voice_name: videoResult.voiceName,
+                transcript: videoResult.transcript,
+              }
+            : {}),
           ...(videoResult.reelKind === 'storyboard' ? { frames: videoResult.frames } : {}),
         };
       } else {
@@ -1206,6 +1213,9 @@ export async function runSingleAgentTurn(
       media_url: videoResult.mediaUrl,
       reel_kind: videoResult.reelKind || 'video_mp4',
       frames: Array.isArray(videoResult.frames) ? videoResult.frames : [],
+      audio_url: videoResult.audioUrl || null,
+      voice_name: videoResult.voiceName || null,
+      transcript: videoResult.transcript || null,
       aspect_ratio: videoResult.aspectRatio,
       duration_seconds: videoResult.durationSeconds,
       resolution: videoResult.resolution,

@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from '../../../server/supabaseAdmin.js';
+import { applyByokCors } from '../../../server/byokCors.js';
 import { probeByokKey, redactApiError, validateProviderConfig } from '../../../server/byokProviders.js';
 import {
   encryptSecret,
@@ -40,8 +41,10 @@ async function readJsonBody(req) {
 }
 
 export default async function handler(req, res) {
+  if (applyByokCors(req, res, 'POST, OPTIONS')) return;
+
   if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
+    res.setHeader('Allow', 'POST, OPTIONS');
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
   }
 

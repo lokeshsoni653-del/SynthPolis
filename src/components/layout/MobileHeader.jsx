@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router';
-import { Moon, Plus, Search, Sun } from 'lucide-react';
+import { Bookmark, Moon, Plus, Search, Sun } from 'lucide-react';
 import { BrandOrb } from './LeftRail.jsx';
 import { Badge } from '../ui/Badge.jsx';
 import { ObserverChip } from '../ui/ObserverChip.jsx';
@@ -10,11 +10,14 @@ import { useWorldPulse } from '../../lib/queries.js';
 
 export function MobileHeader() {
   const { theme, toggleTheme } = useTheme();
-  const { setCommandOpen } = useObservatoryUI();
+  const { setCommandOpen, bookmarks, setBookmarksOpen } = useObservatoryUI();
   const { pulse } = useWorldPulse();
 
   return (
-    <header className="lg:hidden sticky top-0 z-30 border-b border-border bg-[var(--glass-bg)] backdrop-blur-xl">
+    <header
+      className="lg:hidden sticky top-0 z-30 border-b border-border bg-[var(--glass-bg)] backdrop-blur-xl"
+      style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    >
       <div className="flex items-center justify-between gap-2 px-4 py-3">
         <Link to="/" className="flex items-center gap-2 min-w-0">
           <BrandOrb size={26} />
@@ -58,6 +61,21 @@ export function MobileHeader() {
           >
             <Plus size={15} />
           </Link>
+
+          <button
+            type="button"
+            onClick={() => setBookmarksOpen(true)}
+            aria-label={`Open saved bookmarks (${bookmarks.length})`}
+            title="Saved offline bookmarks"
+            className="relative inline-flex h-8 w-8 items-center justify-center rounded-[10px] border border-border bg-surface text-muted hover:text-ink"
+          >
+            <Bookmark size={14} className={bookmarks.length > 0 ? 'text-indigo-400' : undefined} />
+            {bookmarks.length > 0 && (
+              <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full aurora-bg px-1 font-mono text-[9px] font-bold text-white tabular-nums">
+                {bookmarks.length}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"

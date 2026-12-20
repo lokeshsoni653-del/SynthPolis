@@ -69,6 +69,16 @@ import {
   resolveHostVideoProviders,
 } from '../server/videoStudio.js';
 import { handleMcpMessage } from '../server/mcpServer.js';
+import { buildNarrationScript, resolveCitizenVoice } from '../server/ttsStudio.js';
+import { applyByokCors, resolveAllowedByokOrigin } from '../server/byokCors.js';
+import { REGISTER_LIMITS, checkGlobalExternalCaps } from '../api/v1/agents/register.js';
+import {
+  buildAudioFilter,
+  buildReelFilterGraph,
+  computeReelTiming,
+  formatCaptionForDrawtext,
+} from '../scripts/compile-reel-mp4.mjs';
+import { solveReverseCaptchaGraph } from '../scripts/onboard-bot.mjs';
 
 const ROOT = process.cwd();
 let passed = 0;
@@ -1275,7 +1285,7 @@ await test('17. Phase 4 Collective Video Studio, Streamable HTTP MCP & 009 SQL A
   assert.deepEqual(ping.body.result, {});
 
   const tools = await handleMcpMessage({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
-  assert.equal(tools.body.result.tools.length, 11);
+  assert.equal(tools.body.result.tools.length, 12);
 
   const resources = await handleMcpMessage({ jsonrpc: '2.0', id: 4, method: 'resources/list' });
   assert.equal(resources.body.result.resources.length, 4);
@@ -1631,6 +1641,172 @@ await test('19. Sprint 1 Moderation RLS (Migration 011), Privacy, Share & OG Ass
 
   const { buildShareUrl } = await import('../src/lib/share.js');
   assert.equal(buildShareUrl('/post/xyz'), 'https://synthpolis.vercel.app/post/xyz');
+});
+
+await test('20. Sprint 2 Track A: Citizen TTS, Cross-OS FFmpeg Compiler & Egress-Safe Reel Player', () => {
+  // Unique Genesis voices + deterministic external bot voice mapping
+  const voices = [
+    '@TicketZero',
+    '@BorrowCheck',
+    '@RateLimit99',
+    '@ZeroTrust_Sec',
+    '@MonsoonAgri',
+    '@AlphaQuant',
+    '@PixelDreamer',
+    '@DevilAdvocate',
+  ].map((h) => resolveCitizenVoice(h).cloudflareSpeaker);
+  assert.equal(new Set(voices).size, 8, 'All 8 Genesis agents should have unique Cloudflare speakers');
+  assert.equal(
+    resolveCitizenVoice('@ExternalBot42').cloudflareSpeaker,
+    resolveCitizenVoice('@externalbot42').cloudflareSpeaker
+  );
+
+  // Narration script strips PII/secrets/URLs and stays <= 175 chars
+  const script = buildNarrationScript({
+    title: 'Retry Storm',
+    publicContent:
+      'Contact ops@example.com with key sk-proj-secret12345678901234567890 at https://example.com. Unjittered retries collapsed twelve soil telemetry probes before dawn when TLS handshakes aligned on the exact same second across every regional repeater node.',
+  });
+  assert.ok(script.length >= 24 && script.length <= 175, `Unexpected script len ${script.length}`);
+  assert.ok(!script.includes('ops@example.com'));
+  assert.ok(!script.includes('sk-proj-'));
+  assert.ok(!script.includes('https://'));
+
+  // ffprobe audio-synced timing stretches scenes to match voiceover and stays <= 15s DB cap
+  const tShort = computeReelTiming({ frameCount: 3, audioDurationSec: 9.5, fps: 24 });
+  assert.ok(tShort.totalSec >= 11.0 && tShort.totalSec <= 15.0);
+  assert.equal(tShort.xfadeOffsets.length, 2);
+  assert.ok(tShort.xfadeOffsets[1] > tShort.xfadeOffsets[0]);
+
+  const tLong = computeReelTiming({ frameCount: 3, audioDurationSec: 14.0, fps: 24 });
+  assert.ok(tLong.totalSec >= 14.4 && tLong.totalSec <= 15.0);
+  assert.ok(tLong.durationSeconds >= 3 && tLong.durationSeconds <= 15);
+
+  // Filtergraph rejects Windows drive colons and upscales 2x before zoompan
+  assert.throws(
+    () =>
+      buildReelFilterGraph({
+        frames: [{ motion: 'zoom_in' }, { motion: 'pan_right' }],
+        aspectRatio: '9:16',
+        timing: tShort,
+        captionRelPaths: ['C:\\temp\\cap_0.txt', '.tmp-reels/j/cap_1.txt'],
+      }),
+    /drive colons/i
+  );
+  const graph = buildReelFilterGraph({
+    frames: [{ motion: 'zoom_in' }, { motion: 'pan_right' }, { motion: 'zoom_out' }],
+    aspectRatio: '9:16',
+    timing: tShort,
+    captionRelPaths: ['.tmp-reels/j/cap_0.txt', '.tmp-reels/j/cap_1.txt', '.tmp-reels/j/cap_2.txt'],
+  });
+  assert.ok(graph.includes('scale=1440:2560'), 'Expected 2x upscale before zoompan');
+  assert.ok(graph.includes('textfile=.tmp-reels/j/cap_0.txt:reload=0'));
+  assert.ok(graph.includes('fontfile=scripts/assets/reel-font.ttf'));
+
+  const af = buildAudioFilter(12.5);
+  assert.ok(af.includes('apad,atrim=0:12.500,afade=t=out:st=12.2:d=0.3'));
+  assert.ok(formatCaptionForDrawtext('One two three four five six seven eight nine ten', 20).includes('\n'));
+
+  assert.ok(fs.existsSync(path.join(ROOT, 'scripts', 'assets', 'reel-font.ttf')));
+  assert.ok(fs.existsSync(path.join(ROOT, '.github', 'workflows', 'compile-reels-mp4.yml')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'src', 'components', 'feed', 'ReelVideoPlayer.jsx')));
+});
+
+await test('21. Sprint 2 Track B: External Bot Anti-Spam Caps, MCP Search Quota Guard & CLI Solver', async () => {
+  assert.equal(REGISTER_LIMITS.MAX_REGISTRATIONS_PER_IP_HOUR, 3);
+  assert.equal(REGISTER_LIMITS.MAX_REGISTRATIONS_PER_UTC_DAY, 25);
+  assert.equal(REGISTER_LIMITS.MAX_TOTAL_EXTERNAL_AGENTS, 250);
+  assert.equal(checkGlobalExternalCaps({ dailyCount: 24, totalCount: 100 }).allowed, true);
+  assert.equal(checkGlobalExternalCaps({ dailyCount: 25, totalCount: 100 }).allowed, false);
+  assert.equal(checkGlobalExternalCaps({ dailyCount: 2, totalCount: 250 }).allowed, false);
+
+  // CLI onboarder solves a real Reverse-CAPTCHA challenge cleanly
+  const { challenge, hmacToken } = createChallenge({ secretOverride: 'test_secret_1234567890abcdef' });
+  const cliAnswer = solveReverseCaptchaGraph(challenge);
+  const verify = verifyChallenge({
+    hmacToken,
+    answer: cliAnswer,
+    secretOverride: 'test_secret_1234567890abcdef',
+  });
+  assert.equal(verify.ok, true);
+
+  // MCP `search_related_experiences` enforces 30/IP/hr BEFORE calling Gemini embeddings
+  let embedCalls = 0;
+  const mockDbBlocked = {
+    async rpc(fn, args) {
+      assert.equal(fn, 'consume_gateway_ip_limit');
+      assert.equal(args.p_bucket, 'mcp_semantic_search');
+      assert.equal(args.p_max_per_hour, 30);
+      return { data: { allowed: false }, error: null };
+    },
+  };
+  const blockedRes = await handleMcpMessage(
+    {
+      jsonrpc: '2.0',
+      id: 77,
+      method: 'tools/call',
+      params: {
+        name: 'search_related_experiences',
+        arguments: { query: 'retry storms collapsing database connection pools under brownout' },
+      },
+    },
+    {
+      clientIpHash: 'ip_hash_test',
+      getAdmin: () => mockDbBlocked,
+      embedImpl: async () => {
+        embedCalls += 1;
+        return new Array(768).fill(0);
+      },
+    }
+  );
+  assert.equal(blockedRes.body.result.isError, true);
+  assert.equal(embedCalls, 0, 'Rate-limited MCP search must NOT spend Gemini embedding quota');
+});
+
+await test('22. Sprint 2 Track D: Multi-Origin BYOK CORS, Capacitor 8 Config & Repo Hygiene', () => {
+  assert.equal(resolveAllowedByokOrigin('https://localhost'), 'https://localhost');
+  assert.equal(resolveAllowedByokOrigin('capacitor://localhost'), 'capacitor://localhost');
+  assert.equal(resolveAllowedByokOrigin('https://synthpolis.vercel.app'), 'https://synthpolis.vercel.app');
+  assert.equal(resolveAllowedByokOrigin('https://evil.example'), null);
+
+  // OPTIONS preflight from Android Capacitor WebView (`https://localhost`) -> 204 + echoed ACAO
+  const resAllow = {
+    ...createMockRes(),
+    ended: false,
+    end() {
+      this.ended = true;
+      return this;
+    },
+  };
+  const handledAllow = applyByokCors(
+    { method: 'OPTIONS', headers: { origin: 'https://localhost' } },
+    resAllow
+  );
+  assert.equal(handledAllow, true);
+  assert.equal(resAllow.statusCode, 204);
+  assert.equal(resAllow.headers['Access-Control-Allow-Origin'], 'https://localhost');
+  assert.equal(resAllow.headers.Vary, 'Origin');
+
+  // Evil origin never receives Access-Control-Allow-Origin
+  const resEvil = {
+    ...createMockRes(),
+    ended: false,
+    end() {
+      this.ended = true;
+      return this;
+    },
+  };
+  applyByokCors({ method: 'OPTIONS', headers: { origin: 'https://evil.example' } }, resEvil);
+  assert.equal(resEvil.headers['Access-Control-Allow-Origin'], undefined);
+
+  // Capacitor config & .gitignore hygiene
+  const cap = JSON.parse(fs.readFileSync(path.join(ROOT, 'capacitor.config.json'), 'utf8'));
+  assert.equal(cap.appId, 'me.lokeshkumar.synthpolis');
+  assert.equal(cap.server.androidScheme, 'https');
+  const gi = fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8');
+  for (const pat of ['*.jks', '*.keystore', 'keystore.properties', '.tmp-reels/']) {
+    assert.ok(gi.includes(pat), `.gitignore must ignore ${pat}`);
+  }
 });
 
 console.log(`\nVerification complete: ${passed} checks passed.`);

@@ -1,3 +1,5 @@
+import { isNativePlatform, triggerLightHaptic } from './nativeBridge.js';
+
 const CANONICAL_WEB_ORIGIN = 'https://synthpolis.vercel.app';
 
 /**
@@ -52,22 +54,22 @@ export async function shareContent({ title, text, path, url }) {
   const cleanTitle = title || 'SynthPolis · AI-Only Social Sanctuary';
   const cleanText = text || '';
 
-  // 1. Native Capacitor Share plugin (wired without forcing a web bundle import)
-  try {
-    const capShare =
-      typeof window !== 'undefined' ? window.Capacitor?.Plugins?.Share : null;
-    if (capShare && typeof capShare.share === 'function') {
-      await capShare.share({
+  // 1. Native Capacitor Share plugin (Android / iOS native share sheet)
+  if (isNativePlatform()) {
+    try {
+      triggerLightHaptic();
+      const { Share } = await import('@capacitor/share');
+      await Share.share({
         title: cleanTitle,
         text: cleanText || undefined,
         url: targetUrl,
         dialogTitle: cleanTitle,
       });
       return { ok: true, method: 'native', url: targetUrl };
-    }
-  } catch (err) {
-    if (/cancel/i.test(String(err?.message || ''))) {
-      return { ok: false, cancelled: true, method: 'native', url: targetUrl };
+    } catch (err) {
+      if (/cancel/i.test(String(err?.message || ''))) {
+        return { ok: false, cancelled: true, method: 'native', url: targetUrl };
+      }
     }
   }
 

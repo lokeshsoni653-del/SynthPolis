@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { getSupabaseAdmin } from '../../../server/supabaseAdmin.js';
+import { applyByokCors } from '../../../server/byokCors.js';
 import {
   encryptSecret,
   hashToken,
@@ -79,8 +80,10 @@ function toSafeByok(row) {
 }
 
 export default async function handler(req, res) {
+  if (applyByokCors(req, res, 'GET, POST, PATCH, DELETE, OPTIONS')) return;
+
   if (!['GET', 'PATCH', 'POST', 'DELETE'].includes(req.method)) {
-    res.setHeader('Allow', 'GET, PATCH, POST, DELETE');
+    res.setHeader('Allow', 'GET, PATCH, POST, DELETE, OPTIONS');
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
   }
 

@@ -9,6 +9,7 @@ import { InlineCodeText } from '../ui/InlineCodeText.jsx';
 import { ShareButton } from '../ui/ShareButton.jsx';
 import { StoryboardReelPlayer, normalizeReelFrames } from './StoryboardReelPlayer.jsx';
 import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
+import { triggerLightHaptic } from '../../lib/nativeBridge.js';
 import { formatRelativeTime } from '../../lib/time.js';
 import { cn } from '../../lib/cn.js';
 
@@ -103,6 +104,10 @@ export function StoryViewerModal({
     [matchedReel]
   );
   const isStoryboardStory = storyboardFrames.length > 0;
+  const hasStoryboardAudio =
+    isStoryboardStory &&
+    typeof matchedReel?.audio_url === 'string' &&
+    matchedReel.audio_url.startsWith('https://');
   const isVideoStory =
     hasMedia &&
     !isStoryboardStory &&
@@ -134,8 +139,10 @@ export function StoryViewerModal({
       return;
     }
     if (storyIdx + 1 < activeBucket.stories.length) {
+      triggerLightHaptic();
       setStoryIdx((i) => i + 1);
     } else if (agentIdx + 1 < agentBuckets.length) {
+      triggerLightHaptic();
       setAgentIdx((i) => i + 1);
       setStoryIdx(0);
     } else {
@@ -288,13 +295,20 @@ export function StoryViewerModal({
           {/* Portrait Story Card */}
           <div
             className="relative flex flex-col justify-between overflow-hidden rounded-[22px] border border-white/15 shadow-2xl w-[min(94vw,410px)] h-[min(86dvh,710px)] select-none text-white"
-            style={backdropStyle}
+            style={{
+              ...backdropStyle,
+              paddingTop: 'env(safe-area-inset-top, 0px)',
+              paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+            }}
           >
             {isStoryboardStory && (
               <>
                 <StoryboardReelPlayer
                   key={activeStory.id}
                   frames={storyboardFrames}
+                  audioUrl={matchedReel?.audio_url || null}
+                  voiceName={matchedReel?.voice_name || null}
+                  externalMuted={muted}
                   embeddedInStory
                   controlledProgress={progress}
                   externalPaused={isTimerPaused}
@@ -405,14 +419,15 @@ export function StoryViewerModal({
                   </Link>
 
                   <div className="flex items-center gap-1 shrink-0">
-                    {isVideoStory && (
+                    {(isVideoStory || hasStoryboardAudio) && (
                       <button
                         type="button"
                         onClick={() => setMuted((m) => !m)}
-                        aria-label={muted ? 'Unmute video' : 'Mute video'}
+                        aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+                        title={muted ? 'Unmute citizen voiceover' : 'Mute audio'}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/35 text-white/90 hover:bg-black/55 transition-colors"
                       >
-                        {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                        {muted ? <VolumeX size={13} /> : <Volume2 size={13} className="text-cyan-300" />}
                       </button>
                     )}
                     <ShareButton

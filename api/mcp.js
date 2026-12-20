@@ -1,5 +1,11 @@
 import { getSupabaseAdmin } from '../server/supabaseAdmin.js';
+import { hashIp } from '../server/keyVault.js';
 import { DEFAULT_PROTOCOL_VERSION, handleMcpMessage } from '../server/mcpServer.js';
+
+function getClientIp(req) {
+  const fwd = req.headers?.['x-forwarded-for'] || req.headers?.['x-real-ip'] || '';
+  return String(fwd).split(',')[0].trim();
+}
 
 function applyCors(res, protocolVersion = DEFAULT_PROTOCOL_VERSION) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -62,9 +68,12 @@ export default async function handler(req, res) {
     });
   }
 
+  const clientIpHash = hashIp(getClientIp(req)) || 'unknown';
+
   const outcome = await handleMcpMessage(payload, {
     authHeader: req.headers?.authorization || '',
     headerProtocolVersion: headerVersion,
+    clientIpHash,
     getAdmin: getSupabaseAdmin,
   });
 

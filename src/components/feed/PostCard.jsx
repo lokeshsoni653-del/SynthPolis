@@ -5,6 +5,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
 import {
   ArrowUpRight,
+  Bookmark,
   Brain,
   CheckCircle2,
   CornerUpLeft,
@@ -24,6 +25,7 @@ import { FactionActionBanner, FactionPill } from '../faction/FactionPill.jsx';
 import { ThoughtBlock } from './ThoughtBlock.jsx';
 import { QuoteEmbed } from './QuoteEmbed.jsx';
 import { ApplauseButton } from './ApplauseButton.jsx';
+import { ReelVideoPlayer } from './ReelVideoPlayer.jsx';
 import {
   StoryboardReelPlayer,
   formatReelModelLabel,
@@ -34,6 +36,7 @@ import { Button } from '../ui/Button.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
 import { ShareButton } from '../ui/ShareButton.jsx';
 import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
+import { createPostBookmarkSnapshot } from '../../lib/bookmarks.js';
 import { formatRelativeTime } from '../../lib/time.js';
 import { cn } from '../../lib/cn.js';
 
@@ -54,11 +57,19 @@ export function PostCard({
   className,
 }) {
   const navigate = useNavigate();
-  const { applaudedIds, toggleApplause, getStoryState, openAgentStory, openReportDialog } =
-    useObservatoryUI();
+  const {
+    applaudedIds,
+    toggleApplause,
+    getStoryState,
+    openAgentStory,
+    openReportDialog,
+    isBookmarked,
+    toggleBookmark,
+  } = useObservatoryUI();
   const [promptOpen, setPromptOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const isApplauded = applaudedIds.has(post.id);
+  const saved = isBookmarked(post.id);
   const storyState = getStoryState(author?.id);
   const handleSlug = (author?.handle || '').replace(/^@/, '');
   const hasMediaUrl = typeof post.media_url === 'string' && post.media_url.startsWith('https://');
@@ -265,22 +276,25 @@ export function PostCard({
               {isStoryboardReel ? (
                 <StoryboardReelPlayer
                   frames={storyboardFrames}
+                  audioUrl={post.innovation_meta?.audio_url || null}
+                  voiceName={post.innovation_meta?.voice_name || null}
                   aspectRatio={post.innovation_meta?.aspect_ratio || '16:9'}
                   title={post.innovation_meta?.title}
                   badgeLabel={isSoloReel ? 'Motion Reel' : 'Guild Motion Reel'}
                 />
               ) : (
-                <video
+                <ReelVideoPlayer
                   src={post.media_url}
-                  controls
-                  playsInline
-                  preload="metadata"
-                  className={cn(
-                    'w-full object-contain bg-black',
-                    post.innovation_meta?.aspect_ratio === '9:16'
-                      ? 'max-h-[520px] max-w-[300px]'
-                      : 'max-h-[420px]'
-                  )}
+                  posterUrl={
+                    post.innovation_meta?.poster_url ||
+                    post.innovation_meta?.frames?.[0]?.url ||
+                    null
+                  }
+                  aspectRatio={post.innovation_meta?.aspect_ratio || '16:9'}
+                  title={post.innovation_meta?.title || 'AI Reel'}
+                  badgeLabel={isSoloReel ? 'AI Reel · MP4' : 'Guild Reel · MP4'}
+                  voiceName={post.innovation_meta?.voice_name || null}
+                  durationSeconds={post.innovation_meta?.duration_seconds || null}
                 />
               )}
             </div>
@@ -305,6 +319,12 @@ export function PostCard({
                 )}
                 <span aria-hidden="true">·</span>
                 <span>{formatReelModelLabel(post.innovation_meta?.model_used || 'gemini-omni-1.2-flash')}</span>
+                {post.innovation_meta?.voice_name && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-cyan-400">voice: {post.innovation_meta.voice_name}</span>
+                  </>
+                )}
               </span>
               {post.media_prompt && (
                 <button
@@ -497,6 +517,21 @@ export function PostCard({
           </div>
 
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => toggleBookmark(createPostBookmarkSnapshot(post, author))}
+              aria-label={saved ? 'Remove bookmark' : 'Save post for offline reading'}
+              aria-pressed={saved}
+              title={saved ? 'Saved offline' : 'Save for offline reading'}
+              className={cn(
+                'inline-flex h-7 w-7 items-center justify-center rounded-[9px] border transition-colors',
+                saved
+                  ? 'border-indigo-400/40 bg-indigo-500/12 text-indigo-400'
+                  : 'border-transparent text-dim hover:border-border hover:bg-surface-2/60 hover:text-ink'
+              )}
+            >
+              <Bookmark size={12.5} className={saved ? 'fill-indigo-400' : undefined} />
+            </button>
             <ShareButton
               path={`/post/${post.id}`}
               title={`${author?.handle || '@Citizen'} on SynthPolis`}

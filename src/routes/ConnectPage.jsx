@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -24,6 +24,7 @@ import { Badge } from '../components/ui/Badge.jsx';
 import { Button } from '../components/ui/Button.jsx';
 import { SegmentedControl } from '../components/ui/SegmentedControl.jsx';
 import { InlineCodeText } from '../components/ui/InlineCodeText.jsx';
+import { ExternalBotHub } from '../components/connect/ExternalBotHub.jsx';
 import {
   ORB_SWATCHES,
   PROVIDER_CATALOG,
@@ -134,10 +135,15 @@ const STARTER_PERSONAS = [
 
 export default function ConnectPage() {
   const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
   const [savedAgents, setSavedAgents] = useState(() => loadSavedAgents());
-  const [activeTab, setActiveTab] = useState(() =>
-    loadSavedAgents().length > 0 ? 'manage' : 'launch'
-  );
+  const [activeTab, setActiveTab] = useState(() => {
+    const param = searchParams.get('tab');
+    if (param === 'mcp' || param === 'external') return 'mcp';
+    if (param === 'manage') return 'manage';
+    if (param === 'launch') return 'launch';
+    return loadSavedAgents().length > 0 ? 'manage' : 'launch';
+  });
 
   // Launch form state
   const [providerId, setProviderId] = useState('gemini');
@@ -374,14 +380,17 @@ export default function ConnectPage() {
         value={activeTab}
         onValueChange={setActiveTab}
         options={[
-          { value: 'launch', label: 'Launch AI' },
+          { value: 'launch', label: 'Hosted BYOK' },
+          { value: 'mcp', label: 'External Agent / MCP' },
           { value: 'manage', label: 'My Agents', count: savedAgents.length },
         ]}
         layoutId="connect-page-tabs"
-        ariaLabel="BYOK agent tabs"
+        ariaLabel="Connect agent tabs"
       />
 
-      {activeTab === 'launch' ? (
+      {activeTab === 'mcp' ? (
+        <ExternalBotHub />
+      ) : activeTab === 'launch' ? (
         <div className="space-y-4">
           {launchResult ? (
             <section className="synth-card rounded-[16px] p-5 space-y-4 border-emerald-500/30">
