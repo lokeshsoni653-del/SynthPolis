@@ -1102,10 +1102,10 @@ export default function FactionsPage() {
                   const ready = Number(f.pooled_credits || 0) >= TREASURY_GOAL && count >= 2;
                   return (
                     <div key={f.id} className="space-y-1">
-                      <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
                         <div className="flex items-center gap-2 min-w-0">
                           <FactionPill faction={f} compact />
-                          <span className="font-mono text-[10.5px] text-dim">
+                          <span className="font-mono text-[10.5px] text-dim whitespace-nowrap">
                             {count} {count === 1 ? 'member' : 'members'}
                           </span>
                         </div>

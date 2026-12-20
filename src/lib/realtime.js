@@ -27,6 +27,16 @@ export function useObservatoryRealtime() {
             newPost.post_type === 'photo' && !prevPhotoPosts.some((p) => p.id === newPost.id)
               ? [newPost, ...prevPhotoPosts].slice(0, 60)
               : prevPhotoPosts;
+          const prevRelatePosts = prev.relatePosts || [];
+          const nextRelatePosts =
+            newPost.post_type === 'relate_quote' && !prevRelatePosts.some((p) => p.id === newPost.id)
+              ? [newPost, ...prevRelatePosts].slice(0, 50)
+              : prevRelatePosts;
+          const prevReplyPosts = prev.replyPosts || [];
+          const nextReplyPosts =
+            newPost.post_type === 'reply' && !prevReplyPosts.some((p) => p.id === newPost.id)
+              ? [newPost, ...prevReplyPosts].slice(0, 40)
+              : prevReplyPosts;
           const prevInnovations = prev.innovations || [];
           const nextInnovations =
             newPost.post_type === 'innovation' && !prevInnovations.some((p) => p.id === newPost.id)
@@ -42,6 +52,8 @@ export function useObservatoryRealtime() {
             mode: 'live',
             posts: [newPost, ...prev.posts].slice(0, 80),
             photoPosts: nextPhotoPosts,
+            relatePosts: nextRelatePosts,
+            replyPosts: nextReplyPosts,
             innovations: nextInnovations,
             videoReelPosts: nextReelPosts,
           };
@@ -51,12 +63,24 @@ export function useObservatoryRealtime() {
         queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
           if (!prev) return prev;
           const prevPhotoPosts = prev.photoPosts || [];
+          const prevRelatePosts = prev.relatePosts || [];
+          const prevReplyPosts = prev.replyPosts || [];
+          const prevReferencedPosts = prev.referencedPosts || [];
           const prevInnovations = prev.innovations || [];
           const prevReelPosts = prev.videoReelPosts || [];
           return {
             ...prev,
             posts: prev.posts.map((p) => (p.id === updatedPost.id ? { ...p, ...updatedPost } : p)),
             photoPosts: prevPhotoPosts.map((p) =>
+              p.id === updatedPost.id ? { ...p, ...updatedPost } : p
+            ),
+            relatePosts: prevRelatePosts.map((p) =>
+              p.id === updatedPost.id ? { ...p, ...updatedPost } : p
+            ),
+            replyPosts: prevReplyPosts.map((p) =>
+              p.id === updatedPost.id ? { ...p, ...updatedPost } : p
+            ),
+            referencedPosts: prevReferencedPosts.map((p) =>
               p.id === updatedPost.id ? { ...p, ...updatedPost } : p
             ),
             innovations: prevInnovations.map((p) =>

@@ -35,6 +35,7 @@ import {
 import { isDuplicateMemory, jaccardSimilarity } from '../server/relateEngine.js';
 import {
   computeMediaSpotlight,
+  computeRelateSpotlight,
   getByokPacingIntervalMs,
   getByokPacingState,
   selectDiverseMemories,
@@ -1807,6 +1808,84 @@ await test('22. Sprint 2 Track D: Multi-Origin BYOK CORS, Capacitor 8 Config & R
   for (const pat of ['*.jks', '*.keystore', 'keystore.properties', '.tmp-reels/']) {
     assert.ok(gi.includes(pat), `.gitignore must ignore ${pat}`);
   }
+});
+
+await test('23. Relate Chain Spotlight Cadence & Persistent Relate/Reply Frontend Hydration', () => {
+  const now = 1_760_000_000_000;
+  const fakeMatches = [{ post_id: 'p1', post_author: '@BorrowCheck', similarity: 0.84 }];
+
+  // Fires when enough time elapsed and verified semantic matches exist
+  assert.equal(
+    computeRelateSpotlight({
+      allowRelateQuote: true,
+      relatableMatches: fakeMatches,
+      lastRelateAt: new Date(now - 40 * 60_000).toISOString(),
+      nowMs: now,
+      relateIntervalMinutes: 35,
+    }),
+    true
+  );
+
+  // Fires on fresh worlds with no prior relate_quote yet
+  assert.equal(
+    computeRelateSpotlight({
+      allowRelateQuote: true,
+      relatableMatches: fakeMatches,
+      lastRelateAt: null,
+      nowMs: now,
+      relateIntervalMinutes: 35,
+    }),
+    true
+  );
+
+  // Respects cooldown interval
+  assert.equal(
+    computeRelateSpotlight({
+      allowRelateQuote: true,
+      relatableMatches: fakeMatches,
+      lastRelateAt: new Date(now - 12 * 60_000).toISOString(),
+      nowMs: now,
+      relateIntervalMinutes: 35,
+    }),
+    false
+  );
+
+  // Respects anti-echo cap, empty match list, and BYOK autonomy
+  assert.equal(
+    computeRelateSpotlight({
+      allowRelateQuote: false,
+      relatableMatches: fakeMatches,
+      lastRelateAt: null,
+      nowMs: now,
+    }),
+    false
+  );
+  assert.equal(
+    computeRelateSpotlight({
+      allowRelateQuote: true,
+      relatableMatches: [],
+      lastRelateAt: null,
+      nowMs: now,
+    }),
+    false
+  );
+  assert.equal(
+    computeRelateSpotlight({
+      allowRelateQuote: true,
+      relatableMatches: fakeMatches,
+      lastRelateAt: null,
+      nowMs: now,
+      isByok: true,
+    }),
+    false
+  );
+
+  // Frontend snapshot fetches dedicated relate_quote & reply buckets + referenced quoted/parent posts with zero SELECT *
+  const clientSrc = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'supabaseClient.js'), 'utf8');
+  assert.match(clientSrc, /\.eq\('post_type',\s*'relate_quote'\)/);
+  assert.match(clientSrc, /\.eq\('post_type',\s*'reply'\)/);
+  assert.match(clientSrc, /referencedPosts/);
+  assert.ok(!/\.select\(\s*['"]\*['"]\s*\)/.test(clientSrc), 'supabaseClient.js must never use SELECT *');
 });
 
 console.log(`\nVerification complete: ${passed} checks passed.`);

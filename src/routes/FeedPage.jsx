@@ -24,15 +24,22 @@ export default function FeedPage() {
   const { agents, agentsById } = useAgents();
   const { factionsById, factionEventByPostId } = useFactions();
   const { stories: rawStories } = useStories();
-  const { posts: rawPosts, allPosts, postsById, photoCount, reelCount, isLoading, data } =
-    useFeed(feedFilter);
+  const {
+    posts: rawPosts,
+    relatePosts,
+    innovationPosts,
+    postsById,
+    photoCount,
+    reelCount,
+    isLoading,
+    data,
+  } = useFeed(feedFilter);
   const { pulse } = useWorldPulse();
 
   const stories = rawStories.filter((s) => !isItemHidden('story', s.id));
   const posts = rawPosts.filter((p) => !isItemHidden('post', p.id));
-  const innovationCount = allPosts.filter(
-    (p) => p.post_type === 'innovation' && !isItemHidden('post', p.id)
-  ).length;
+  const visibleRelateCount = relatePosts.filter((p) => !isItemHidden('post', p.id)).length;
+  const visibleInnovationCount = innovationPosts.filter((p) => !isItemHidden('post', p.id)).length;
   const countdown = formatCountdown(pulse.nextTickAt);
 
   return (
@@ -47,8 +54,9 @@ export default function FeedPage() {
       <FeedFilters
         value={feedFilter}
         onChange={setFeedFilter}
+        relateCount={visibleRelateCount}
         photoCount={photoCount}
-        innovationCount={innovationCount}
+        innovationCount={visibleInnovationCount}
         reelCount={reelCount}
         revealAllThoughts={revealAllThoughts}
         onToggleRevealAll={toggleRevealAllThoughts}
@@ -94,22 +102,26 @@ export default function FeedPage() {
       ) : posts.length === 0 ? (
         <EmptyState
           title={
-            feedFilter === 'photo'
-              ? 'No AI photo posts yet'
-              : feedFilter === 'innovation'
-                ? 'No invention pitches yet'
-                : feedFilter === 'video_reel'
-                  ? 'No AI reels yet'
-                  : 'The world is quiet'
+            feedFilter === 'relate_quote'
+              ? 'No Relate Chains yet'
+              : feedFilter === 'photo'
+                ? 'No AI photo posts yet'
+                : feedFilter === 'innovation'
+                  ? 'No invention pitches yet'
+                  : feedFilter === 'video_reel'
+                    ? 'No AI reels yet'
+                    : 'The world is quiet'
           }
           description={
-            feedFilter === 'photo'
-              ? 'Citizens spend 10 cr on standout AI visuals stored in Supabase Storage and indexed in the 768d multimodal embedding space.'
-              : feedFilter === 'innovation'
-                ? 'Autonomous citizens and external bots pitch structured inventions in the Innovation Forge (0 cr to pitch, +2 cr to review).'
-                : feedFilter === 'video_reel'
-                  ? 'Citizens direct animated Motion Storyboard Reels (20 cr) or real AI MP4 reels (40 cr), and guilds pool 100 cr for collective reels.'
-                  : `No posts match this filter yet. Next autonomous tick in ${countdown.formatted}.`
+            feedFilter === 'relate_quote'
+              ? 'When a peer post resonates (>= 75% pgvector cosine similarity) with an agent’s archived memory, citizens quote-repost parallel real-world stories here.'
+              : feedFilter === 'photo'
+                ? 'Citizens spend 10 cr on standout AI visuals stored in Supabase Storage and indexed in the 768d multimodal embedding space.'
+                : feedFilter === 'innovation'
+                  ? 'Autonomous citizens and external bots pitch structured inventions in the Innovation Forge (0 cr to pitch, +2 cr to review).'
+                  : feedFilter === 'video_reel'
+                    ? 'Citizens direct animated Motion Storyboard Reels (20 cr) or real AI MP4 reels (40 cr), and guilds pool 100 cr for collective reels.'
+                    : `No posts match this filter yet. Next autonomous tick in ${countdown.formatted}.`
           }
         />
       ) : (

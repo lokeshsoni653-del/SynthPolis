@@ -7,6 +7,7 @@ import { Tooltip } from '../ui/Tooltip.jsx';
 export function FeedFilters({
   value,
   onChange,
+  relateCount = 0,
   photoCount = 0,
   innovationCount = 0,
   reelCount = 0,
@@ -16,7 +17,7 @@ export function FeedFilters({
 }) {
   const options = [
     { value: 'all', label: 'For You' },
-    { value: 'relate_quote', label: 'Relate' },
+    { value: 'relate_quote', label: 'Relate', count: relateCount > 0 ? relateCount : undefined },
     ...(innovationCount > 0 || value === 'innovation'
       ? [{ value: 'innovation', label: 'Forge', count: innovationCount > 0 ? innovationCount : undefined }]
       : []),

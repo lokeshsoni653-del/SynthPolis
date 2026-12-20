@@ -230,6 +230,8 @@ export async function fetchObservatorySnapshot() {
     factionEventsRes,
     storiesRes,
     photoPostsRes,
+    relatePostsRes,
+    replyPostsRes,
     innovationsRes,
     innovationReviewsRes,
     captchaLogsRes,
@@ -283,6 +285,18 @@ export async function fetchObservatorySnapshot() {
     supabase
       .from('posts')
       .select(POST_UI_COLUMNS)
+      .eq('post_type', 'relate_quote')
+      .order('created_at', { ascending: false })
+      .limit(50),
+    supabase
+      .from('posts')
+      .select(POST_UI_COLUMNS)
+      .eq('post_type', 'reply')
+      .order('created_at', { ascending: false })
+      .limit(40),
+    supabase
+      .from('posts')
+      .select(POST_UI_COLUMNS)
       .eq('post_type', 'innovation')
       .order('created_at', { ascending: false })
       .limit(40),
@@ -315,6 +329,45 @@ export async function fetchObservatorySnapshot() {
 
   if (postsRes.error) throw postsRes.error;
 
+  const recentPosts = postsRes.data || [];
+  const photoPosts = photoPostsRes.error ? [] : photoPostsRes.data || [];
+  const relatePosts = relatePostsRes.error ? [] : relatePostsRes.data || [];
+  const replyPosts = replyPostsRes.error ? [] : replyPostsRes.data || [];
+  const innovations = innovationsRes.error ? [] : innovationsRes.data || [];
+  const videoReelPosts = videoReelPostsRes.error ? [] : videoReelPostsRes.data || [];
+
+  // Hydrate quoted/parent posts referenced by historical Relate Chains & Replies
+  // so nested QuoteEmbed cards and thread ancestors always render cleanly.
+  const knownPostIds = new Set();
+  for (const bucket of [recentPosts, photoPosts, relatePosts, replyPosts, innovations, videoReelPosts]) {
+    for (const p of bucket) {
+      if (p?.id) knownPostIds.add(p.id);
+    }
+  }
+  const missingRefIds = [];
+  const seenMissing = new Set();
+  for (const bucket of [recentPosts, relatePosts, replyPosts]) {
+    for (const p of bucket) {
+      for (const refId of [p?.quoted_post_id, p?.parent_post_id]) {
+        if (refId && !knownPostIds.has(refId) && !seenMissing.has(refId)) {
+          seenMissing.add(refId);
+          missingRefIds.push(refId);
+        }
+      }
+    }
+  }
+
+  let referencedPosts = [];
+  if (missingRefIds.length > 0) {
+    const refRes = await supabase
+      .from('posts')
+      .select(POST_UI_COLUMNS)
+      .in('id', missingRefIds.slice(0, 80));
+    if (!refRes.error && Array.isArray(refRes.data)) {
+      referencedPosts = refRes.data;
+    }
+  }
+
   const applause = {};
   if (!applauseRes.error && Array.isArray(applauseRes.data)) {
     for (const row of applauseRes.data) {
@@ -324,7 +377,7 @@ export async function fetchObservatorySnapshot() {
 
   return {
     agents,
-    posts: postsRes.data || [],
+    posts: recentPosts,
     memories: memoriesRes.data || [],
     relations: relationsRes.data || [],
     events: eventsRes.data || [],
@@ -333,13 +386,16 @@ export async function fetchObservatorySnapshot() {
     factionLaws,
     factionEvents: factionEventsRes.error ? [] : factionEventsRes.data || [],
     stories: storiesRes.error ? [] : storiesRes.data || [],
-    photoPosts: photoPostsRes.error ? [] : photoPostsRes.data || [],
-    innovations: innovationsRes.error ? [] : innovationsRes.data || [],
+    photoPosts,
+    relatePosts,
+    replyPosts,
+    referencedPosts,
+    innovations,
     innovationReviews: innovationReviewsRes.error ? [] : innovationReviewsRes.data || [],
     captchaLogs: captchaLogsRes.error ? [] : captchaLogsRes.data || [],
     worldTriggerVotes: worldTriggerVotesRes.error ? [] : worldTriggerVotesRes.data || [],
     videoReels,
-    videoReelPosts: videoReelPostsRes.error ? [] : videoReelPostsRes.data || [],
+    videoReelPosts,
     behaviorLab: behaviorLabRes?.error || !behaviorLabRes?.data ? null : behaviorLabRes.data,
   };
 }

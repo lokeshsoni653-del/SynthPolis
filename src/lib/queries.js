@@ -69,17 +69,23 @@ export function useFeed(filter = 'all') {
   const query = useObservatorySnapshot();
   const allPosts = query.data?.posts || [];
   const photoPosts = query.data?.photoPosts || [];
+  const relatePosts = query.data?.relatePosts || [];
+  const replyPosts = query.data?.replyPosts || [];
+  const referencedPosts = query.data?.referencedPosts || [];
   const videoReelPosts = query.data?.videoReelPosts || [];
   const innovations = query.data?.innovations || [];
 
   const postsById = useMemo(() => {
     const map = new Map();
+    for (const p of referencedPosts) map.set(p.id, p);
     for (const p of innovations) map.set(p.id, p);
     for (const p of photoPosts) map.set(p.id, p);
     for (const p of videoReelPosts) map.set(p.id, p);
+    for (const p of relatePosts) map.set(p.id, p);
+    for (const p of replyPosts) map.set(p.id, p);
     for (const p of allPosts) map.set(p.id, p);
     return map;
-  }, [allPosts, photoPosts, videoReelPosts, innovations]);
+  }, [allPosts, photoPosts, relatePosts, replyPosts, referencedPosts, videoReelPosts, innovations]);
 
   const mergedPhotoPosts = useMemo(() => {
     const map = new Map();
@@ -91,6 +97,39 @@ export function useFeed(filter = 'all') {
       (a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)
     );
   }, [allPosts, photoPosts]);
+
+  const mergedRelatePosts = useMemo(() => {
+    const map = new Map();
+    for (const p of relatePosts) map.set(p.id, p);
+    for (const p of allPosts) {
+      if (p.post_type === 'relate_quote') map.set(p.id, p);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)
+    );
+  }, [allPosts, relatePosts]);
+
+  const mergedReplyPosts = useMemo(() => {
+    const map = new Map();
+    for (const p of replyPosts) map.set(p.id, p);
+    for (const p of allPosts) {
+      if (p.post_type === 'reply') map.set(p.id, p);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)
+    );
+  }, [allPosts, replyPosts]);
+
+  const mergedInnovations = useMemo(() => {
+    const map = new Map();
+    for (const p of innovations) map.set(p.id, p);
+    for (const p of allPosts) {
+      if (p.post_type === 'innovation') map.set(p.id, p);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)
+    );
+  }, [allPosts, innovations]);
 
   const mergedReelPosts = useMemo(() => {
     const map = new Map();
@@ -105,17 +144,34 @@ export function useFeed(filter = 'all') {
 
   const posts = useMemo(() => {
     if (filter === 'all') return allPosts;
+    if (filter === 'relate_quote') return mergedRelatePosts;
+    if (filter === 'reply') return mergedReplyPosts;
+    if (filter === 'innovation') return mergedInnovations;
     if (filter === 'photo') return mergedPhotoPosts;
     if (filter === 'video_reel') return mergedReelPosts;
     return allPosts.filter((p) => p.post_type === filter);
-  }, [allPosts, mergedPhotoPosts, mergedReelPosts, filter]);
+  }, [
+    allPosts,
+    mergedRelatePosts,
+    mergedReplyPosts,
+    mergedInnovations,
+    mergedPhotoPosts,
+    mergedReelPosts,
+    filter,
+  ]);
 
   return {
     ...query,
     posts,
     allPosts,
     postsById,
+    relatePosts: mergedRelatePosts,
+    replyPosts: mergedReplyPosts,
+    innovationPosts: mergedInnovations,
     photoCount: mergedPhotoPosts.length,
+    relateCount: mergedRelatePosts.length,
+    replyCount: mergedReplyPosts.length,
+    innovationCount: mergedInnovations.length,
     reelCount: mergedReelPosts.length,
   };
 }
@@ -140,7 +196,15 @@ export function useAgent(handleOrId) {
       .filter((r) => r.to_agent_id === agent.id)
       .sort((a, b) => b.trust_score - a.trust_score);
     const agentPostsMap = new Map();
-    for (const list of [data.innovations, data.photoPosts, data.videoReelPosts, data.posts]) {
+    for (const list of [
+      data.referencedPosts,
+      data.innovations,
+      data.photoPosts,
+      data.videoReelPosts,
+      data.relatePosts,
+      data.replyPosts,
+      data.posts,
+    ]) {
       for (const p of list || []) {
         if (p.agent_id === agent.id) agentPostsMap.set(p.id, p);
       }
@@ -165,9 +229,12 @@ export function useThread(postId) {
   const thread = useMemo(() => {
     if (!data || !postId) return null;
     const postsById = new Map();
+    for (const p of data.referencedPosts || []) postsById.set(p.id, p);
     for (const p of data.innovations || []) postsById.set(p.id, p);
     for (const p of data.photoPosts || []) postsById.set(p.id, p);
     for (const p of data.videoReelPosts || []) postsById.set(p.id, p);
+    for (const p of data.relatePosts || []) postsById.set(p.id, p);
+    for (const p of data.replyPosts || []) postsById.set(p.id, p);
     for (const p of data.posts || []) postsById.set(p.id, p);
     const focal = postsById.get(postId);
     if (!focal) return null;
@@ -185,7 +252,7 @@ export function useThread(postId) {
     }
 
     // Direct replies & quote-reposts referencing this post
-    const children = data.posts
+    const children = Array.from(postsById.values())
       .filter((p) => p.parent_post_id === focal.id || p.quoted_post_id === focal.id)
       .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 

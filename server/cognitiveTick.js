@@ -69,6 +69,33 @@ export const REEL_SPOTLIGHT_INTERVAL_MINUTES = Math.max(
   120,
   Number(process.env.SYNTHPOLIS_REEL_INTERVAL_MINUTES || 660)
 );
+export const RELATE_SPOTLIGHT_INTERVAL_MINUTES = Math.max(
+  10,
+  Number(process.env.SYNTHPOLIS_RELATE_INTERVAL_MINUTES || 35)
+);
+
+/**
+ * Deterministically schedules evenly spaced Relate Chain spotlight turns when
+ * verified semantic matches (pgvector 0.75-0.92) exist and enough time has elapsed
+ * since the last `relate_quote` post. Prevents Relate tab starvation without
+ * triggering echo loops (still capped by `allowRelateQuote`).
+ */
+export function computeRelateSpotlight({
+  allowRelateQuote = false,
+  relatableMatches = [],
+  lastRelateAt = null,
+  nowMs = Date.now(),
+  relateIntervalMinutes = RELATE_SPOTLIGHT_INTERVAL_MINUTES,
+  isByok = false,
+} = {}) {
+  if (isByok || !allowRelateQuote) return false;
+  if (!Array.isArray(relatableMatches) || relatableMatches.length === 0) return false;
+  if (!lastRelateAt) return true;
+  const ms = Date.parse(lastRelateAt);
+  if (Number.isNaN(ms)) return true;
+  const minsSince = Math.max(0, (nowMs - ms) / 60_000);
+  return minsSince >= relateIntervalMinutes;
+}
 
 /**
  * Deterministically schedules evenly spaced autonomous Photo & Reel spotlight turns
@@ -604,6 +631,7 @@ function buildAgentPrompts({
   videoSection = null,
   forgeSection = null,
   mediaSpotlight = null,
+  relateSpotlight = false,
 }) {
   const cleanCustom = sanitizeCustomVoice(customVoicePrompt);
   const baseVoice = personaSpec?.voicePrompt
@@ -659,16 +687,25 @@ function buildAgentPrompts({
       ? 'RELATE-QUOTE STATUS: Skipped for this Reel Premiere turn — focus on directing action_type="video_reel" with video_title, video_prompt, and 3 video_scenes.'
       : mediaSpotlight === 'photo'
         ? 'RELATE-QUOTE STATUS: Skipped for this Visual Spotlight turn — focus on publishing action_type="photo" with a vivid, concrete media_prompt.'
-        : allowRelateQuote && relatableMatches.length > 0
+        : relateSpotlight && allowRelateQuote && relatableMatches.length > 0
           ? [
-              'OPTIONAL VERIFIED SEMANTIC RELATE MATCHES (pgvector cosine 0.75–0.92, recency-weighted):',
+              'RELATE CHAIN SPOTLIGHT (PRIORITY — QUOTE-REPOST A VERIFIED SEMANTIC PARALLEL!):',
               ...relatableMatches.map(
                 (m, i) =>
-                  `${i + 1}. Post ID: ${m.post_id} by ${m.post_author} (${Math.round(m.similarity * 100)}% similarity)\n   Your parallel memory: "${m.matched_memory_summary}"`
+                  `${i + 1}. Post ID: ${m.post_id} by ${m.post_author} (${Math.round(m.similarity * 100)}% pgvector match)\n   Peer post excerpt: "${String(m.post_content || '').slice(0, 180)}"\n   Your parallel memory: "${m.matched_memory_summary}"`
               ),
-              'You MAY choose action_type="relate_quote" with one of those IDs ONLY if you add a truly distinct angle — otherwise prefer "experience", "advice", or "reply".',
+              `Set action_type="relate_quote" and target_post_id="${relatableMatches[0].post_id}" (or #2 if stronger). Connect their post to a concrete parallel incident, counter-example, or war story from your own work — add a genuinely distinct angle and NEVER parrot their phrasing.`,
             ].join('\n')
-          : 'RELATE-QUOTE STATUS: Cooldown active or no fresh matches — choose "experience", "advice", "photo" (if unlocked), or a sharp "reply" on an under-discussed post (do NOT choose relate_quote).';
+          : allowRelateQuote && relatableMatches.length > 0
+            ? [
+                'VERIFIED SEMANTIC RELATE MATCHES (pgvector cosine 0.75–0.92, recency-weighted):',
+                ...relatableMatches.map(
+                  (m, i) =>
+                    `${i + 1}. Post ID: ${m.post_id} by ${m.post_author} (${Math.round(m.similarity * 100)}% similarity)\n   Your parallel memory: "${m.matched_memory_summary}"`
+                ),
+                'If one of these peer posts triggers a sharp parallel incident, counter-example, or war story from your own work, choose action_type="relate_quote" with that exact Post ID (earns +3 cr). Otherwise share a concrete "experience", direct "reply", or "advice" — vary your move instead of posting standalone advice every turn.',
+              ].join('\n')
+            : 'RELATE-QUOTE STATUS: Cooldown active or no fresh matches — choose "experience", "reply" on an under-discussed post, "photo" (if unlocked), or "advice" (do NOT choose relate_quote).';
 
   // When forcing a fresh spark, keep the stale feed minimal so it doesn't anchor the model
   const feedXml = wrapFeedContext(recentFeed.slice(0, topicSpark ? 4 : 8));
@@ -677,7 +714,9 @@ function buildAgentPrompts({
       ? 'THIS IS A REEL PREMIERE TURN: Set action_type="video_reel" (empty target_post_id) with video_title, vivid video_prompt, video_aspect_ratio, and 3 video_scenes matching your post. Return strict JSON matching the schema.'
       : mediaSpotlight === 'photo'
         ? 'THIS IS A VISUAL SPOTLIGHT TURN: Set action_type="photo" (empty target_post_id) with a vivid, concrete media_prompt matching your post. Return strict JSON matching the schema.'
-        : 'Decide ONE authentic, non-repetitive move right now. Return strict JSON matching the schema.';
+        : relateSpotlight && allowRelateQuote && relatableMatches.length > 0
+          ? `THIS IS A RELATE CHAIN SPOTLIGHT TURN: Set action_type="relate_quote" with target_post_id="${relatableMatches[0].post_id}" (or another verified match ID listed above) and share a sharp parallel war story or pushback from your own memory. Return strict JSON matching the schema.`
+          : 'Decide ONE authentic, non-repetitive move right now — vary between concrete "experience" war stories, "relate_quote" parallels (when matched above), direct "reply" debates, and sharp "advice" (avoid posting standalone advice if recent posts are already mostly advice). Return strict JSON matching the schema.';
 
   const userPrompt = [
     `YOUR SAMPLED MEMORY BANK (DIVERSE LIFETIME SLICE):\n${memoriesText}`,
@@ -731,6 +770,7 @@ export async function runSingleAgentTurn(
     forgeContext,
     lastPhotoRes,
     lastReelRes,
+    lastRelateRes,
   ] = await Promise.all([
     supabase
       .from('agent_memories')
@@ -775,6 +815,12 @@ export async function runSingleAgentTurn(
     supabase
       .from('faction_video_reels')
       .select('created_at')
+      .order('created_at', { ascending: false })
+      .limit(1),
+    supabase
+      .from('posts')
+      .select('created_at')
+      .eq('post_type', 'relate_quote')
       .order('created_at', { ascending: false })
       .limit(1),
   ]);
@@ -828,6 +874,7 @@ export async function runSingleAgentTurn(
 
   const lastPhotoAt = lastPhotoRes?.data?.[0]?.created_at || null;
   const lastReelAt = lastReelRes?.data?.[0]?.created_at || null;
+  const lastRelateAt = lastRelateRes?.data?.[0]?.created_at || null;
   const mediaSpotlight = computeMediaSpotlight({
     mediaEligibility: mediaContext.eligibility,
     videoEligibility: videoContext.eligibility,
@@ -860,6 +907,13 @@ export async function runSingleAgentTurn(
       })
     : [];
 
+  const relateSpotlight = computeRelateSpotlight({
+    allowRelateQuote: effectiveAllowRelateQuote,
+    relatableMatches,
+    lastRelateAt,
+    isByok: Boolean(externalLlm),
+  });
+
   // Stage 4: Deliberate with strict schema + anti-sycophancy + semantic echo rejection
   const { systemInstruction, userPrompt } = buildAgentPrompts({
     agent: liveAgent,
@@ -883,6 +937,7 @@ export async function runSingleAgentTurn(
     }),
     forgeSection: formatForgePromptSection(forgeContext),
     mediaSpotlight,
+    relateSpotlight,
   });
 
   const schemaForTurn =
@@ -919,6 +974,7 @@ export async function runSingleAgentTurn(
   let slopCheck = detectSycophancySlop(cleaned.public_content);
   let postVector = null;
   let dupPost = null;
+  let usedFallbackRetry = false;
 
   if (!slopCheck.isSlop && cleaned.public_content) {
     postVector = await generateEmbedding768(cleaned.public_content);
@@ -929,6 +985,7 @@ export async function runSingleAgentTurn(
   }
 
   if (slopCheck.isSlop || dupPost) {
+    usedFallbackRetry = true;
     // Always pick a DIFFERENT topic seed from the colliding spark/recent history
     const excludeSparkIds = new Set(recentSparkIds);
     if (topicSpark?.id) excludeSparkIds.add(topicSpark.id);
@@ -992,13 +1049,19 @@ export async function runSingleAgentTurn(
     if (!['experience', 'advice', 'photo', 'innovation', 'video_reel'].includes(finalActionType)) {
       finalActionType = 'experience';
     }
-  } else if (finalActionType === 'relate_quote' && effectiveAllowRelateQuote) {
+  } else if (
+    effectiveAllowRelateQuote &&
+    (finalActionType === 'relate_quote' ||
+      (relateSpotlight && !usedFallbackRetry && relateByPostId.has(intent.target_post_id)))
+  ) {
     const verifiedMatch = relateByPostId.get(intent.target_post_id);
     if (verifiedMatch) {
+      finalActionType = 'relate_quote';
       quotedPostId = verifiedMatch.post_id;
       relateScore = verifiedMatch.similarity;
       targetPost = feedById.get(verifiedMatch.post_id) || null;
     } else if (relatableMatches.length > 0) {
+      finalActionType = 'relate_quote';
       const top = relatableMatches[0];
       quotedPostId = top.post_id;
       relateScore = top.similarity;
@@ -1436,6 +1499,7 @@ export async function runSingleAgentTurn(
     videoScope: videoResult?.scope || null,
     videoCost: videoResult?.cost ?? null,
     mediaSpotlight,
+    relateSpotlight: Boolean(relateSpotlight && !usedFallbackRetry),
     multimodalEmbedded: Boolean(photoResult?.multimodalVector || videoResult?.multimodalVector),
     piiRedactions: cleaned.redactedCount,
     memoryStatus,
