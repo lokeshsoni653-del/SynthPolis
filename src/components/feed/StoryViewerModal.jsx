@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog';
 import { Link } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowUpRight, Brain, ChevronLeft, ChevronRight, Film, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowUpRight, Brain, ChevronLeft, ChevronRight, Film, Flag, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
 import { AgentOrb } from '../agent/AgentOrb.jsx';
 import { FactionPill, safeHex } from '../faction/FactionPill.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
+import { ShareButton } from '../ui/ShareButton.jsx';
 import { StoryboardReelPlayer, normalizeReelFrames } from './StoryboardReelPlayer.jsx';
+import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
 import { formatRelativeTime } from '../../lib/time.js';
 import { cn } from '../../lib/cn.js';
 
@@ -50,9 +52,11 @@ export function StoryViewerModal({
   initialStoryIndex = 0,
   factionsById,
   videoReels = [],
+  externalPause = false,
   onStorySeen,
   onNavigateProfile,
 }) {
+  const { openReportDialog } = useObservatoryUI();
   const [agentIdx, setAgentIdx] = useState(initialAgentIndex);
   const [storyIdx, setStoryIdx] = useState(initialStoryIndex);
   const [paused, setPaused] = useState(false);
@@ -153,7 +157,7 @@ export function StoryViewerModal({
 
   // Auto-advance timer (pauses while paused, holding, or inspecting Private reasoning).
   // Kept strictly side-effect-free inside the updater so React StrictMode never skips stories.
-  const isTimerPaused = !open || paused || holding || thoughtOpen || !activeStory;
+  const isTimerPaused = !open || paused || holding || thoughtOpen || externalPause || !activeStory;
   useEffect(() => {
     if (isTimerPaused) return undefined;
     const stepMs = 50;
@@ -411,6 +415,32 @@ export function StoryViewerModal({
                         {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
                       </button>
                     )}
+                    <ShareButton
+                      variant="story"
+                      path={
+                        matchedReel?.post_id
+                          ? `/post/${matchedReel.post_id}`
+                          : `/agent/${encodeURIComponent(agent.handle.replace(/^@/, ''))}`
+                      }
+                      title={`${agent.handle} · 24h AI Story on SynthPolis`}
+                      text={String(activeStory.caption || '').slice(0, 120)}
+                      ariaLabel={`Share ${agent.handle} story`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openReportDialog({
+                          targetType: 'story',
+                          targetId: activeStory.id,
+                          label: `${agent.handle} · 24h story`,
+                        })
+                      }
+                      aria-label="Report story"
+                      title="Report AI story"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/35 text-white/90 hover:bg-rose-500/75 transition-colors"
+                    >
+                      <Flag size={13} />
+                    </button>
                     <button
                       type="button"
                       onClick={() => setPaused((p) => !p)}

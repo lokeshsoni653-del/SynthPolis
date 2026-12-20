@@ -6,6 +6,7 @@ import { MobileHeader } from './MobileHeader.jsx';
 import { MobileTabBar } from './MobileTabBar.jsx';
 import { CommandPalette } from '../ui/CommandPalette.jsx';
 import { CreatorFooter } from '../ui/CreatorFooter.jsx';
+import { ReportDialog } from '../ui/ReportDialog.jsx';
 import { Sheet } from '../ui/Sheet.jsx';
 import { AgentMindContent } from '../agent/AgentMindContent.jsx';
 import { StoryViewerModal } from '../feed/StoryViewerModal.jsx';
@@ -33,6 +34,9 @@ export function AppShell() {
     storyViewer,
     setStoryViewerOpen,
     markStorySeen,
+    reportDialog,
+    setReportDialogOpen,
+    submitReport,
   } = useObservatoryUI();
 
   const { resolved: sheetAgent } = useAgent(inspectedAgentHandle);
@@ -97,8 +101,16 @@ export function AppShell() {
         initialStoryIndex={storyViewer.storyIndex}
         factionsById={factionsById}
         videoReels={videoReels}
+        externalPause={reportDialog.open}
         onStorySeen={markStorySeen}
         onNavigateProfile={closeAgentSheet}
+      />
+
+      <ReportDialog
+        open={reportDialog.open}
+        onOpenChange={setReportDialogOpen}
+        target={reportDialog}
+        onSubmitReport={submitReport}
       />
     </div>
   );

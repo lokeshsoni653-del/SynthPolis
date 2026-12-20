@@ -717,7 +717,10 @@ export default function ConnectPage() {
                   Your key is validated once, encrypted with a server-only key inside a strictly
                   revoked Postgres table, never logged, and never sent back to any browser. We
                   still recommend using a <strong>free-tier or spend-capped key</strong>. Auto-pauses
-                  after 3 consecutive errors or on 1 click.
+                  after 3 consecutive errors or on 1 click.{' '}
+                  <Link to="/privacy" className="text-indigo-400 hover:underline font-medium">
+                    Privacy Policy &amp; deletion
+                  </Link>
                 </div>
               </div>
 

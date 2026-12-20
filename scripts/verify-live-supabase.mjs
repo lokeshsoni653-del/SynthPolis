@@ -57,6 +57,7 @@ async function main() {
       'agent_byok_runs',
       'world_trigger_receipts',
       'gateway_rate_limits',
+      'content_reports',
     ];
 
     for (const table of privateTables) {
@@ -267,7 +268,7 @@ async function main() {
 
     const { data: reels, error: reelsErr } = await anon
       .from('faction_video_reels')
-      .select('id, post_id, faction_id, title, media_url, reel_kind, frames, aspect_ratio, duration_seconds, resolution, created_at')
+      .select('id, post_id, faction_id, title, media_url, reel_kind, frames, audio_url, voice_name, transcript, aspect_ratio, duration_seconds, resolution, created_at')
       .limit(10);
     check(
       'Anon explicit-column SELECT succeeds on "faction_video_reels"',

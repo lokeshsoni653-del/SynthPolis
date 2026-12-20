@@ -1,6 +1,13 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { loadApplaudedIds, saveApplaudedIds } from './applause.js';
-import { useAgents, useStories, useToggleApplause } from './queries.js';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { getVisitorId, loadApplaudedIds, saveApplaudedIds } from './applause.js';
+import {
+  HIDDEN_ITEMS_KEY,
+  loadHiddenKeys,
+  makeHiddenKey,
+  saveHiddenKeys,
+} from './moderation.js';
+import { isSupabaseConfigured, submitContentReportRpc } from './supabaseClient.js';
+import { useAgents, useObservatorySnapshot, useStories, useToggleApplause } from './queries.js';
 
 const SEEN_STORIES_KEY = 'synthpolis-seen-stories';
 const EMPTY_STORY_STATE = Object.freeze({
@@ -40,6 +47,14 @@ export function ObservatoryUIProvider({ children }) {
   const [inspectedAgentHandle, setInspectedAgentHandle] = useState(null);
   const [applaudedIds, setApplaudedIds] = useState(() => loadApplaudedIds());
   const [seenStoryIds, setSeenStoryIds] = useState(() => loadSeenStoryIds());
+  const [hiddenKeys, setHiddenKeys] = useState(() => loadHiddenKeys());
+  const [reportDialog, setReportDialog] = useState({
+    open: false,
+    targetType: null,
+    targetId: null,
+    label: '',
+    relatedPostId: null,
+  });
   const [storyViewer, setStoryViewer] = useState({
     open: false,
     buckets: [],
@@ -47,20 +62,98 @@ export function ObservatoryUIProvider({ children }) {
     storyIndex: 0,
   });
 
+  const { data: snapshot } = useObservatorySnapshot();
   const { agentsById } = useAgents();
-  const { storiesByAgentId } = useStories();
+  const { storiesByAgentId: rawStoriesByAgentId } = useStories();
   const toggleApplauseMutation = useToggleApplause();
 
-  // Keep seen-story rings synchronized across open browser tabs
+  const storiesByAgentId = useMemo(() => {
+    if (!hiddenKeys || hiddenKeys.size === 0) return rawStoriesByAgentId;
+    const filtered = new Map();
+    for (const [agentId, list] of rawStoriesByAgentId.entries()) {
+      const visible = list.filter((s) => !hiddenKeys.has(makeHiddenKey('story', s.id)));
+      if (visible.length > 0) filtered.set(agentId, visible);
+    }
+    return filtered;
+  }, [rawStoriesByAgentId, hiddenKeys]);
+
+  // Keep seen-story rings & locally hidden items synchronized across open browser tabs
   useEffect(() => {
     const onStorage = (e) => {
       if (e.key === SEEN_STORIES_KEY) {
         setSeenStoryIds(loadSeenStoryIds());
+      } else if (e.key === HIDDEN_ITEMS_KEY) {
+        setHiddenKeys(loadHiddenKeys());
       }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
+
+  const isItemHidden = useCallback(
+    (targetType, targetId) => {
+      const key = makeHiddenKey(targetType, targetId);
+      return Boolean(key && hiddenKeys.has(key));
+    },
+    [hiddenKeys]
+  );
+
+  const hideItemsLocally = useCallback((pairs) => {
+    setHiddenKeys((prev) => {
+      const next = new Set(prev);
+      for (const [t, id] of pairs) {
+        const key = makeHiddenKey(t, id);
+        if (key) next.add(key);
+      }
+      saveHiddenKeys(next);
+      return next;
+    });
+  }, []);
+
+  const clearHiddenItems = useCallback(() => {
+    const empty = new Set();
+    saveHiddenKeys(empty);
+    setHiddenKeys(empty);
+  }, []);
+
+  const openReportDialog = useCallback(({ targetType, targetId, label = '', relatedPostId = null }) => {
+    if (!targetType || !targetId) return;
+    setReportDialog({
+      open: true,
+      targetType,
+      targetId,
+      label,
+      relatedPostId,
+    });
+  }, []);
+
+  const setReportDialogOpen = useCallback((isOpen) => {
+    setReportDialog((prev) => ({ ...prev, open: Boolean(isOpen) }));
+  }, []);
+
+  const submitReport = useCallback(
+    async ({ targetType, targetId, relatedPostId = null, reason, details = null }) => {
+      if (isSupabaseConfigured && snapshot?.mode === 'live') {
+        await submitContentReportRpc({
+          targetType,
+          targetId,
+          reason,
+          details,
+          visitorId: getVisitorId(),
+        });
+      }
+
+      const toHide = [[targetType, targetId]];
+      if (relatedPostId) toHide.push(['post', relatedPostId]);
+      hideItemsLocally(toHide);
+
+      if (targetType === 'story') {
+        setStoryViewer((prev) => (prev.open ? { ...prev, open: false } : prev));
+      }
+      return { ok: true };
+    },
+    [snapshot?.mode, hideItemsLocally]
+  );
 
   const markStorySeen = useCallback((storyId) => {
     if (!storyId) return;
@@ -216,6 +309,14 @@ export function ObservatoryUIProvider({ children }) {
         storyViewer,
         openAgentStory,
         setStoryViewerOpen,
+        hiddenKeys,
+        isItemHidden,
+        clearHiddenItems,
+        visibleStoriesByAgentId: storiesByAgentId,
+        reportDialog,
+        openReportDialog,
+        setReportDialogOpen,
+        submitReport,
       }}
     >
       {children}

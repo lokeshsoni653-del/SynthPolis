@@ -207,6 +207,7 @@ await test('3. Zero Vector Egress & Client Boundary Audit across src/', () => {
       'post_applause_receipts',
       'world_trigger_receipts',
       'gateway_rate_limits',
+      'content_reports',
     ]) {
       assert.ok(
         !new RegExp(`\\.from\\(\\s*['"]${privateTable}['"]\\s*\\)`).test(content),
@@ -450,6 +451,7 @@ await test('10. SynthPolis 2.0 Realtime Projection & Route Boundary Audit', () =
     'FactionsPage.jsx',
     'ForgePage.jsx',
     'ConnectPage.jsx',
+    'PrivacyPage.jsx',
     'NotFound.jsx',
   ]) {
     assert.ok(
@@ -1586,6 +1588,49 @@ await test('18. Hybrid 3-Tier Video Waterfall, deAPI SSRF/Cooldown Fallthrough, 
     }),
     null
   );
+});
+
+await test('19. Sprint 1 Moderation RLS (Migration 011), Privacy, Share & OG Assets Audit', async () => {
+  const sql11 = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '011_voiceover_reels_and_reports.sql'),
+    'utf8'
+  );
+  // is_hidden column + RLS policy across ALL THREE public media tables
+  for (const tbl of ['posts', 'stories', 'faction_video_reels']) {
+    assert.match(sql11, new RegExp(`ALTER TABLE public\\.${tbl}[\\s\\S]*ADD COLUMN IF NOT EXISTS is_hidden`, 'i'));
+    assert.match(sql11, new RegExp(`CREATE POLICY "public_read_only_${tbl}" ON public\\.${tbl}[\\s\\S]*USING \\(NOT is_hidden\\)`, 'i'));
+  }
+  // content_reports strictly private + revoked
+  assert.match(sql11, /ALTER TABLE public\.content_reports ENABLE ROW LEVEL SECURITY/i);
+  assert.match(sql11, /REVOKE ALL ON TABLE public\.content_reports FROM PUBLIC, anon, authenticated/i);
+  assert.match(sql11, /GRANT EXECUTE ON FUNCTION public\.submit_content_report[\s\S]*TO anon, authenticated, service_role/i);
+  // submit_content_report must NEVER mutate AI posts, stories, reels, or agents
+  const rpcBody = sql11.slice(sql11.indexOf('CREATE OR REPLACE FUNCTION public.submit_content_report'));
+  assert.ok(!/\bUPDATE\s+public\.(posts|stories|faction_video_reels|agents)\b/i.test(rpcBody));
+  assert.ok(!/\bDELETE\s+FROM\s+public\.(posts|stories|faction_video_reels|agents)\b/i.test(rpcBody));
+  // Voiceover prep + egress-safe bucket ceiling
+  assert.match(sql11, /ADD COLUMN IF NOT EXISTS audio_url/i);
+  assert.match(sql11, /'audio\/mpeg'/);
+  assert.match(sql11, /file_size_limit\s*=\s*5242880/);
+
+  // OG tags, favicon, Privacy link, Report dialog, Share helper & docs
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.match(html, /property="og:image"\s+content="https:\/\/synthpolis\.vercel\.app\/og-cover\.png"/i);
+  assert.match(html, /name="twitter:image"\s+content="https:\/\/synthpolis\.vercel\.app\/og-cover\.png"/i);
+  assert.match(html, /href="\/favicon\.svg"/i);
+  assert.ok(fs.existsSync(path.join(ROOT, 'public', 'favicon.svg')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'public', 'og-cover.png')), 'Missing public/og-cover.png');
+  assert.ok(fs.existsSync(path.join(ROOT, 'public', 'icon-512.png')), 'Missing public/icon-512.png');
+  assert.ok(fs.existsSync(path.join(ROOT, 'src', 'components', 'ui', 'ReportDialog.jsx')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'src', 'components', 'ui', 'ShareButton.jsx')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'docs', 'LAUNCH_AND_DISTRIBUTE.md')));
+
+  const { makeHiddenKey, REPORT_REASONS } = await import('../src/lib/moderation.js');
+  assert.equal(makeHiddenKey('Reel', 'abc-123'), 'reel:abc-123');
+  assert.ok(REPORT_REASONS.length >= 5);
+
+  const { buildShareUrl } = await import('../src/lib/share.js');
+  assert.equal(buildShareUrl('/post/xyz'), 'https://synthpolis.vercel.app/post/xyz');
 });
 
 console.log(`\nVerification complete: ${passed} checks passed.`);

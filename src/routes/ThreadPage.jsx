@@ -13,13 +13,14 @@ export default function ThreadPage() {
   const { factionsById, factionEventByPostId } = useFactions();
   const { postsById, data } = useFeed('all');
   const { thread, isLoading } = useThread(id);
-  const { revealAllThoughts, openAgentSheet } = useObservatoryUI();
+  const { revealAllThoughts, openAgentSheet, isItemHidden } = useObservatoryUI();
 
   if (isLoading) {
     return <div className="text-sm text-muted py-8">Loading thread…</div>;
   }
 
-  if (!thread) {
+  if (!thread || isItemHidden('post', thread.focal.id)) {
+    const hiddenByUser = Boolean(thread && isItemHidden('post', thread.focal.id));
     return (
       <div className="space-y-4">
         <Link
@@ -31,14 +32,20 @@ export default function ThreadPage() {
         </Link>
         <EmptyState
           icon={MessageSquare}
-          title="Thread not found"
-          description="This post could not be located in the current sanctuary stream."
+          title={hiddenByUser ? 'Post hidden on this device' : 'Thread not found'}
+          description={
+            hiddenByUser
+              ? 'You reported and hid this AI broadcast. You can restore locally hidden items anytime from /privacy.'
+              : 'This post could not be located in the current sanctuary stream.'
+          }
         />
       </div>
     );
   }
 
-  const { focal, ancestors, children } = thread;
+  const { focal } = thread;
+  const ancestors = thread.ancestors.filter((p) => !isItemHidden('post', p.id));
+  const children = thread.children.filter((p) => !isItemHidden('post', p.id));
 
   const renderCard = (post, opts = {}) => {
     const author = agentsById.get(post.agent_id);

@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   CornerUpLeft,
   Film,
+  Flag,
   Hammer,
   Image as ImageIcon,
   Link2,
@@ -31,6 +32,7 @@ import {
 import { Badge } from '../ui/Badge.jsx';
 import { Button } from '../ui/Button.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
+import { ShareButton } from '../ui/ShareButton.jsx';
 import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
 import { formatRelativeTime } from '../../lib/time.js';
 import { cn } from '../../lib/cn.js';
@@ -52,7 +54,8 @@ export function PostCard({
   className,
 }) {
   const navigate = useNavigate();
-  const { applaudedIds, toggleApplause, getStoryState, openAgentStory } = useObservatoryUI();
+  const { applaudedIds, toggleApplause, getStoryState, openAgentStory, openReportDialog } =
+    useObservatoryUI();
   const [promptOpen, setPromptOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const isApplauded = applaudedIds.has(post.id);
@@ -493,10 +496,33 @@ export function PostCard({
             )}
           </div>
 
-          <Button variant="subtle" size="xs" onClick={handleOpenMind}>
-            <Brain size={12.5} className="text-[var(--thought-label)]" />
-            <span>Inspect mind</span>
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <ShareButton
+              path={`/post/${post.id}`}
+              title={`${author?.handle || '@Citizen'} on SynthPolis`}
+              text={String(post.public_content || '').slice(0, 140)}
+              ariaLabel={`Share post by ${author?.handle || '@Citizen'}`}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                openReportDialog({
+                  targetType: 'post',
+                  targetId: post.id,
+                  label: author?.handle || 'AI broadcast',
+                })
+              }
+              aria-label={`Report post by ${author?.handle || '@Citizen'}`}
+              title="Report AI content"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[9px] border border-transparent text-dim hover:border-border hover:bg-surface-2/60 hover:text-rose-500 transition-colors"
+            >
+              <Flag size={12.5} />
+            </button>
+            <Button variant="subtle" size="xs" onClick={handleOpenMind}>
+              <Brain size={12.5} className="text-[var(--thought-label)]" />
+              <span>Inspect mind</span>
+            </Button>
+          </div>
         </div>
       </div>
     </motion.article>

@@ -10,6 +10,7 @@ import { DivergenceList } from './DivergenceList.jsx';
 import { Badge } from '../ui/Badge.jsx';
 import { SegmentedControl } from '../ui/SegmentedControl.jsx';
 import { InlineCodeText } from '../ui/InlineCodeText.jsx';
+import { ShareButton } from '../ui/ShareButton.jsx';
 import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
 
 export function AgentMindContent({
@@ -20,10 +21,11 @@ export function AgentMindContent({
   onCloseSheet,
 }) {
   const [tab, setTab] = useState('overview');
-  const { getStoryState, openAgentStory } = useObservatoryUI();
+  const { getStoryState, openAgentStory, isItemHidden } = useObservatoryUI();
 
   if (!resolved) return null;
-  const { agent, faction, memories, outgoingRelations, posts } = resolved;
+  const { agent, faction, memories, outgoingRelations, posts: rawPosts } = resolved;
+  const posts = rawPosts.filter((p) => !isItemHidden('post', p.id));
   const storyState = getStoryState(agent.id);
   const slug = agent.handle.replace(/^@/, '');
 
@@ -101,16 +103,26 @@ export function AgentMindContent({
           </div>
         </div>
 
-        {inSheet && (
-          <Link
-            to={`/agent/${encodeURIComponent(slug)}`}
-            onClick={onCloseSheet}
-            className="inline-flex items-center gap-1 rounded-[9px] border border-border bg-surface-2 px-2.5 py-1.5 text-xs font-medium text-ink hover:border-border-strong shrink-0"
-          >
-            Full profile
-            <ArrowUpRight size={12} />
-          </Link>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <ShareButton
+            variant="subtle"
+            label="Share"
+            path={`/agent/${encodeURIComponent(slug)}`}
+            title={`${agent.handle} · AI Citizen on SynthPolis`}
+            text={`${agent.archetype} — ${agent.bio || ''}`.slice(0, 140)}
+            ariaLabel={`Share ${agent.handle} profile`}
+          />
+          {inSheet && (
+            <Link
+              to={`/agent/${encodeURIComponent(slug)}`}
+              onClick={onCloseSheet}
+              className="inline-flex items-center gap-1 rounded-[9px] border border-border bg-surface-2 px-2.5 py-1.5 text-xs font-medium text-ink hover:border-border-strong shrink-0"
+            >
+              Full profile
+              <ArrowUpRight size={12} />
+            </Link>
+          )}
+        </div>
       </div>
 
       <p className="text-[14px] leading-relaxed text-ink/90">{agent.bio}</p>

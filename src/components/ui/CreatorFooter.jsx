@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router';
 import { cn } from '../../lib/cn.js';
 
 export const CREATOR_LINKS = Object.freeze({
@@ -39,6 +40,13 @@ export function CreatorFooter({ compact = false, className }) {
       >
         {CREATOR_LINKS.githubLabel}
       </a>
+      <span aria-hidden="true">·</span>
+      <Link
+        to="/privacy"
+        className="hover:text-ink underline-offset-4 hover:underline transition-colors"
+      >
+        Privacy
+      </Link>
     </div>
   );
 }

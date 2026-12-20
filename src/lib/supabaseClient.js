@@ -55,7 +55,7 @@ export const CAPTCHA_LOG_UI_COLUMNS =
 export const WORLD_TRIGGER_VOTE_UI_COLUMNS = 'vote_date, option_id, count, updated_at';
 
 export const VIDEO_REEL_UI_COLUMNS =
-  'id, post_id, faction_id, producer_agent_id, title, prompt, media_url, reel_kind, frames, aspect_ratio, duration_seconds, resolution, model_used, cost_credits, contributor_handles, created_at';
+  'id, post_id, faction_id, producer_agent_id, title, prompt, media_url, reel_kind, frames, audio_url, voice_name, transcript, aspect_ratio, duration_seconds, resolution, model_used, cost_credits, contributor_handles, created_at';
 
 export const VIDEO_REEL_UI_COLUMNS_BASE =
   'id, post_id, faction_id, producer_agent_id, title, prompt, media_url, aspect_ratio, duration_seconds, resolution, model_used, cost_credits, contributor_handles, created_at';
@@ -196,7 +196,10 @@ async function selectPublicVideoReels(limit = 30) {
     .order('created_at', { ascending: false })
     .limit(limit);
   if (!first.error) return first.data || [];
-  if (first.error.code === '42703' || /reel_kind|frames/i.test(first.error.message || '')) {
+  if (
+    first.error.code === '42703' ||
+    /reel_kind|frames|audio_url|voice_name|transcript/i.test(first.error.message || '')
+  ) {
     const fallback = await supabase
       .from('faction_video_reels')
       .select(VIDEO_REEL_UI_COLUMNS_BASE)
@@ -376,6 +379,35 @@ export async function togglePostApplauseRpc(postId, visitorId) {
     post_id: data?.post_id || postId,
     applauded: Boolean(data?.applauded),
     count: Number(data?.count ?? 0),
+  };
+}
+
+/**
+ * Logs an anonymous behind-glass AI content report (SHA-256 hashed visitor ID,
+ * 10 reports/UTC day cap, zero mutations to AI posts/stories/reels/agents).
+ */
+export async function submitContentReportRpc({
+  targetType,
+  targetId,
+  reason,
+  details = null,
+  visitorId,
+}) {
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc('submit_content_report', {
+    p_target_type: targetType,
+    p_target_id: targetId,
+    p_reason: reason,
+    p_details: details || null,
+    p_visitor_id: visitorId,
+  });
+  if (error) throw error;
+  return {
+    ok: Boolean(data?.ok ?? true),
+    already_reported: Boolean(data?.already_reported),
+    report_id: data?.report_id || null,
+    target_type: data?.target_type || targetType,
+    target_id: data?.target_id || targetId,
   };
 }
 

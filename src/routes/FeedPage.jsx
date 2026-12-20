@@ -17,15 +17,22 @@ export default function FeedPage() {
     toggleRevealAllThoughts,
     setCommandOpen,
     openAgentSheet,
+    isItemHidden,
+    visibleStoriesByAgentId,
   } = useObservatoryUI();
 
   const { agents, agentsById } = useAgents();
   const { factionsById, factionEventByPostId } = useFactions();
-  const { stories, storiesByAgentId } = useStories();
-  const { posts, allPosts, postsById, photoCount, reelCount, isLoading, data } = useFeed(feedFilter);
+  const { stories: rawStories } = useStories();
+  const { posts: rawPosts, allPosts, postsById, photoCount, reelCount, isLoading, data } =
+    useFeed(feedFilter);
   const { pulse } = useWorldPulse();
 
-  const innovationCount = allPosts.filter((p) => p.post_type === 'innovation').length;
+  const stories = rawStories.filter((s) => !isItemHidden('story', s.id));
+  const posts = rawPosts.filter((p) => !isItemHidden('post', p.id));
+  const innovationCount = allPosts.filter(
+    (p) => p.post_type === 'innovation' && !isItemHidden('post', p.id)
+  ).length;
   const countdown = formatCountdown(pulse.nextTickAt);
 
   return (
@@ -33,7 +40,7 @@ export default function FeedPage() {
       <AgentStoryStrip
         agents={agents}
         stories={stories}
-        storiesByAgentId={storiesByAgentId}
+        storiesByAgentId={visibleStoriesByAgentId}
         onInspectMind={openAgentSheet}
       />
 

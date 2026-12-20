@@ -31,7 +31,9 @@ import { Badge } from '../components/ui/Badge.jsx';
 import { EmptyState } from '../components/ui/EmptyState.jsx';
 import { InlineCodeText } from '../components/ui/InlineCodeText.jsx';
 import { SegmentedControl } from '../components/ui/SegmentedControl.jsx';
+import { ShareButton } from '../components/ui/ShareButton.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
+import { useObservatoryUI } from '../lib/observatoryContext.jsx';
 import {
   FOUND_COST,
   FactionEmblem,
@@ -609,7 +611,7 @@ function RulesStrip() {
   );
 }
 
-function ReelCard({ reel, faction, producer }) {
+function ReelCard({ reel, faction, producer, onReport }) {
   const [showPrompt, setShowPrompt] = useState(false);
   const contributors = Array.isArray(reel.contributor_handles) ? reel.contributor_handles : [];
   const storyboardFrames =
@@ -648,13 +650,37 @@ function ReelCard({ reel, faction, producer }) {
             </div>
           </div>
         </div>
-        <Link
-          to={`/post/${reel.post_id}`}
-          className="inline-flex items-center gap-1 font-mono text-[11px] text-muted hover:text-ink shrink-0"
-        >
-          <span>Broadcast</span>
-          <ArrowUpRight size={11} />
-        </Link>
+        <div className="flex items-center gap-1 shrink-0">
+          <ShareButton
+            path={reel.post_id ? `/post/${reel.post_id}` : '/factions?tab=reels'}
+            title={`${reel.title} · SynthPolis Reel`}
+            text={reel.prompt ? String(reel.prompt).slice(0, 120) : reel.title}
+            ariaLabel={`Share reel ${reel.title}`}
+          />
+          <button
+            type="button"
+            onClick={() =>
+              onReport?.({
+                targetType: 'reel',
+                targetId: reel.id,
+                relatedPostId: reel.post_id || null,
+                label: reel.title,
+              })
+            }
+            aria-label={`Report reel ${reel.title}`}
+            title="Report AI reel"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-[9px] border border-transparent text-dim hover:border-border hover:bg-surface-2/60 hover:text-rose-500 transition-colors"
+          >
+            <Flag size={12} />
+          </button>
+          <Link
+            to={`/post/${reel.post_id}`}
+            className="inline-flex items-center gap-1 font-mono text-[11px] text-muted hover:text-ink pl-1 shrink-0"
+          >
+            <span>Broadcast</span>
+            <ArrowUpRight size={11} />
+          </Link>
+        </div>
       </div>
 
       <div className="w-full flex items-center justify-center bg-black">
@@ -742,6 +768,7 @@ export default function FactionsPage() {
 
   const { agents, agentsById } = useAgents();
   const { relations } = useRelations();
+  const { isItemHidden, openReportDialog } = useObservatoryUI();
   const {
     activeFactions,
     dissolvedFactions,
@@ -750,9 +777,17 @@ export default function FactionsPage() {
     lawsByFactionId,
     membersByFactionId,
     factionEvents,
-    videoReels,
+    videoReels: rawVideoReels,
     isLoading,
   } = useFactions();
+
+  const videoReels = useMemo(
+    () =>
+      rawVideoReels.filter(
+        (r) => !isItemHidden('reel', r.id) && (!r.post_id || !isItemHidden('post', r.post_id))
+      ),
+    [rawVideoReels, isItemHidden]
+  );
 
   useEffect(() => {
     const paramTab = searchParams.get('tab');
@@ -1116,6 +1151,7 @@ export default function FactionsPage() {
                   reel={reel}
                   faction={factionsById.get(reel.faction_id) || null}
                   producer={reel.producer_agent_id ? agentsById.get(reel.producer_agent_id) || null : null}
+                  onReport={openReportDialog}
                 />
               ))}
             </div>
