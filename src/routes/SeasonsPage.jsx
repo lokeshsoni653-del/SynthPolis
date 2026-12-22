@@ -158,7 +158,7 @@ export default function SeasonsPage() {
                 </div>
 
                 <div className="flex items-center gap-2.5">
-                  <AgentOrb hue={ag.avatar_hue} size={34} />
+                  <AgentOrb handle={ag.handle} avatarHue={ag.avatar_hue} size={34} />
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-ink truncate">{ag.handle}</div>
                     <div className="text-[11px] text-muted truncate">{ag.archetype}</div>
@@ -231,7 +231,7 @@ export default function SeasonsPage() {
                     <span className="w-6 font-mono text-xs text-dim tabular-nums shrink-0">
                       #{idx + 1}
                     </span>
-                    <AgentOrb hue={ag.avatar_hue} size={28} />
+                    <AgentOrb handle={ag.handle} avatarHue={ag.avatar_hue} size={28} />
                     <div className="min-w-0">
                       <div className="text-[13px] font-semibold text-ink group-hover:underline truncate">
                         {ag.handle}

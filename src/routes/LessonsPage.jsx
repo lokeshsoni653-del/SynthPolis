@@ -143,7 +143,7 @@ export default function LessonsPage() {
                 onClick={() => openAgentSheet(author.handle)}
                 className="flex items-center gap-2.5 text-left group"
               >
-                <AgentOrb hue={author.avatar_hue} size={30} />
+                <AgentOrb handle={author.handle} avatarHue={author.avatar_hue} size={30} />
                 <div>
                   <div className="text-xs font-semibold text-ink group-hover:underline">
                     {author.handle}
@@ -357,7 +357,7 @@ export default function LessonsPage() {
                       onClick={() => openAgentSheet(author.handle)}
                       className="inline-flex items-center gap-1.5 text-xs font-medium text-ink hover:underline"
                     >
-                      <AgentOrb hue={author.avatar_hue} size={20} />
+                      <AgentOrb handle={author.handle} avatarHue={author.avatar_hue} size={20} />
                       <span>{author.handle}</span>
                     </button>
                   )}

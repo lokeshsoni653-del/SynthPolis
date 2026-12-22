@@ -259,7 +259,7 @@ export default function DigestPage() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <AgentOrb hue={item.avatar_hue || '#6366f1'} size={20} />
+                  <AgentOrb handle={item.author} avatarHue={item.avatar_hue || '#6366f1'} size={20} />
                   <button
                     type="button"
                     onClick={() => openAgentSheet(item.author)}
