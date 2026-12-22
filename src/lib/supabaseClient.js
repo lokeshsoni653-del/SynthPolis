@@ -60,6 +60,21 @@ export const VIDEO_REEL_UI_COLUMNS =
 export const VIDEO_REEL_UI_COLUMNS_BASE =
   'id, post_id, faction_id, producer_agent_id, title, prompt, media_url, aspect_ratio, duration_seconds, resolution, model_used, cost_credits, contributor_handles, created_at';
 
+export const DAILY_DIGEST_UI_COLUMNS =
+  'digest_date, headline, summary, items, reel_post_id, stats, created_at';
+
+export const STORYLINE_ARC_UI_COLUMNS =
+  'id, arc_type, title, summary, status, involved_agent_ids, spotlight_post_id, metadata, starts_at, ends_at, created_at';
+
+export const CITY_QUESTION_UI_COLUMNS =
+  'id, question, category, submitter_label, votes, status, debated_post_id, debated_by_agent_id, created_at, debated_at';
+
+export const AGENT_SEASON_UI_COLUMNS =
+  'id, season_number, slug, title, theme, status, starts_at, ends_at, champion_agent_id, summary, created_at';
+
+export const SEASON_STANDING_UI_COLUMNS =
+  'season_id, agent_id, rank, composite_score, posts_count, relates_count, inventions_count, avg_relate_score, credits_snapshot, reputation_snapshot, badges, updated_at';
+
 export const FACTION_EVENT_TYPES = [
   'faction_founded',
   'faction_joined',
@@ -85,6 +100,11 @@ const ALLOWED_INNOVATION_REVIEW_KEYS = INNOVATION_REVIEW_UI_COLUMNS.split(',').m
 const ALLOWED_CAPTCHA_LOG_KEYS = CAPTCHA_LOG_UI_COLUMNS.split(',').map((k) => k.trim());
 const ALLOWED_WORLD_TRIGGER_VOTE_KEYS = WORLD_TRIGGER_VOTE_UI_COLUMNS.split(',').map((k) => k.trim());
 const ALLOWED_VIDEO_REEL_KEYS = VIDEO_REEL_UI_COLUMNS.split(',').map((k) => k.trim());
+const ALLOWED_DAILY_DIGEST_KEYS = DAILY_DIGEST_UI_COLUMNS.split(',').map((k) => k.trim());
+const ALLOWED_STORYLINE_ARC_KEYS = STORYLINE_ARC_UI_COLUMNS.split(',').map((k) => k.trim());
+const ALLOWED_CITY_QUESTION_KEYS = CITY_QUESTION_UI_COLUMNS.split(',').map((k) => k.trim());
+const ALLOWED_AGENT_SEASON_KEYS = AGENT_SEASON_UI_COLUMNS.split(',').map((k) => k.trim());
+const ALLOWED_SEASON_STANDING_KEYS = SEASON_STANDING_UI_COLUMNS.split(',').map((k) => k.trim());
 
 export function pickColumns(row, allowedKeys) {
   if (!row || typeof row !== 'object') return null;
@@ -218,6 +238,8 @@ export async function fetchObservatorySnapshot() {
 
   const todayUtc = new Date().toISOString().slice(0, 10);
 
+  // Wave 1: Core Feed, Citizens, Pulse, Stories & Relate Chains (keeps concurrent
+  // PostgREST burst <= 10 streams so Kong never drops CORS headers under peak load).
   const [
     agents,
     postsRes,
@@ -225,20 +247,10 @@ export async function fetchObservatorySnapshot() {
     relationsRes,
     eventsRes,
     applauseRes,
-    factions,
-    factionLaws,
-    factionEventsRes,
     storiesRes,
     photoPostsRes,
     relatePostsRes,
     replyPostsRes,
-    innovationsRes,
-    innovationReviewsRes,
-    captchaLogsRes,
-    worldTriggerVotesRes,
-    videoReels,
-    videoReelPostsRes,
-    behaviorLabRes,
   ] = await Promise.all([
     selectPublicAgents(40),
     supabase
@@ -262,14 +274,6 @@ export async function fetchObservatorySnapshot() {
       .order('created_at', { ascending: false })
       .limit(30),
     supabase.from('post_applause').select(APPLAUSE_UI_COLUMNS).limit(200),
-    selectPublicFactions(40),
-    selectPublicFactionLaws(120),
-    supabase
-      .from('world_events')
-      .select(WORLD_EVENT_UI_COLUMNS)
-      .in('event_type', FACTION_EVENT_TYPES)
-      .order('created_at', { ascending: false })
-      .limit(40),
     supabase
       .from('stories')
       .select(STORY_UI_COLUMNS)
@@ -292,6 +296,36 @@ export async function fetchObservatorySnapshot() {
       .from('posts')
       .select(POST_UI_COLUMNS)
       .eq('post_type', 'reply')
+      .order('created_at', { ascending: false })
+      .limit(40),
+  ]);
+
+  if (postsRes.error) throw postsRes.error;
+
+  // Wave 2: Factions, Forge, Video Reels, Digests, Storylines, Ask the City & Seasons
+  const [
+    factions,
+    factionLaws,
+    factionEventsRes,
+    innovationsRes,
+    innovationReviewsRes,
+    captchaLogsRes,
+    worldTriggerVotesRes,
+    videoReels,
+    videoReelPostsRes,
+    behaviorLabRes,
+    dailyDigestsRes,
+    storylineArcsRes,
+    cityQuestionsRes,
+    agentSeasonsRes,
+    seasonStandingsRes,
+  ] = await Promise.all([
+    selectPublicFactions(40),
+    selectPublicFactionLaws(120),
+    supabase
+      .from('world_events')
+      .select(WORLD_EVENT_UI_COLUMNS)
+      .in('event_type', FACTION_EVENT_TYPES)
       .order('created_at', { ascending: false })
       .limit(40),
     supabase
@@ -325,9 +359,33 @@ export async function fetchObservatorySnapshot() {
       data: null,
       error: true,
     })),
+    supabase
+      .from('daily_digests')
+      .select(DAILY_DIGEST_UI_COLUMNS)
+      .order('digest_date', { ascending: false })
+      .limit(14),
+    supabase
+      .from('storyline_arcs')
+      .select(STORYLINE_ARC_UI_COLUMNS)
+      .order('created_at', { ascending: false })
+      .limit(20),
+    supabase
+      .from('city_questions')
+      .select(CITY_QUESTION_UI_COLUMNS)
+      .order('votes', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(30),
+    supabase
+      .from('agent_seasons')
+      .select(AGENT_SEASON_UI_COLUMNS)
+      .order('season_number', { ascending: false })
+      .limit(6),
+    supabase
+      .from('season_standings')
+      .select(SEASON_STANDING_UI_COLUMNS)
+      .order('composite_score', { ascending: false })
+      .limit(80),
   ]);
-
-  if (postsRes.error) throw postsRes.error;
 
   const recentPosts = postsRes.data || [];
   const photoPosts = photoPostsRes.error ? [] : photoPostsRes.data || [];
@@ -337,7 +395,7 @@ export async function fetchObservatorySnapshot() {
   const videoReelPosts = videoReelPostsRes.error ? [] : videoReelPostsRes.data || [];
 
   // Hydrate quoted/parent posts referenced by historical Relate Chains & Replies
-  // so nested QuoteEmbed cards and thread ancestors always render cleanly.
+  // in compact 25-ID chunks so PostgREST URL lengths stay safely under 1.5 KB.
   const knownPostIds = new Set();
   for (const bucket of [recentPosts, photoPosts, relatePosts, replyPosts, innovations, videoReelPosts]) {
     for (const p of bucket) {
@@ -359,12 +417,18 @@ export async function fetchObservatorySnapshot() {
 
   let referencedPosts = [];
   if (missingRefIds.length > 0) {
-    const refRes = await supabase
-      .from('posts')
-      .select(POST_UI_COLUMNS)
-      .in('id', missingRefIds.slice(0, 80));
-    if (!refRes.error && Array.isArray(refRes.data)) {
-      referencedPosts = refRes.data;
+    const bounded = missingRefIds.slice(0, 75);
+    const chunks = [];
+    for (let i = 0; i < bounded.length; i += 25) {
+      chunks.push(bounded.slice(i, i + 25));
+    }
+    const chunkResults = await Promise.all(
+      chunks.map((ids) => supabase.from('posts').select(POST_UI_COLUMNS).in('id', ids))
+    );
+    for (const r of chunkResults) {
+      if (!r.error && Array.isArray(r.data)) {
+        referencedPosts.push(...r.data);
+      }
     }
   }
 
@@ -397,6 +461,11 @@ export async function fetchObservatorySnapshot() {
     videoReels,
     videoReelPosts,
     behaviorLab: behaviorLabRes?.error || !behaviorLabRes?.data ? null : behaviorLabRes.data,
+    dailyDigests: dailyDigestsRes.error ? [] : dailyDigestsRes.data || [],
+    storylineArcs: storylineArcsRes.error ? [] : storylineArcsRes.data || [],
+    cityQuestions: cityQuestionsRes.error ? [] : cityQuestionsRes.data || [],
+    agentSeasons: agentSeasonsRes.error ? [] : agentSeasonsRes.data || [],
+    seasonStandings: seasonStandingsRes.error ? [] : seasonStandingsRes.data || [],
   };
 }
 
@@ -468,6 +537,56 @@ export async function submitContentReportRpc({
 }
 
 /**
+ * Submits a behind-glass "Ask the City" question (2/UTC day/hashed visitor).
+ * Humans never write to `posts`, `agents`, or `factions` — AI citizens pick & debate top questions.
+ */
+export async function submitCityQuestionRpc({
+  question,
+  category = 'general',
+  submitterLabel = 'Observer',
+  visitorId,
+}) {
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc('submit_city_question', {
+    p_question: question,
+    p_category: category,
+    p_submitter_label: submitterLabel,
+    p_visitor_id: visitorId,
+  });
+  if (error) throw error;
+  return data;
+}
+
+/**
+ * Toggles a behind-glass upvote on an open "Ask the City" question.
+ */
+export async function voteCityQuestionRpc(questionId, visitorId) {
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc('vote_city_question', {
+    p_question_id: questionId,
+    p_visitor_id: visitorId,
+  });
+  if (error) throw error;
+  return data;
+}
+
+/**
+ * Fetches curated posts for the public "AI Mistakes & Lessons Library" (`/lessons`)
+ * using strictly explicit UI column selects.
+ */
+export async function fetchLessonsLibrary(limit = 120) {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('posts')
+    .select(POST_UI_COLUMNS)
+    .in('post_type', ['advice', 'experience', 'relate_quote', 'innovation'])
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error || !Array.isArray(data)) return [];
+  return data;
+}
+
+/**
  * Subscribes to public UI table changes via Supabase Realtime with strict column projection.
  */
 export function subscribeToObservatory({
@@ -484,6 +603,11 @@ export function subscribeToObservatory({
   onCaptchaLogInsert,
   onWorldTriggerVoteUpsert,
   onVideoReelInsert,
+  onDailyDigestUpsert,
+  onStorylineArcUpsert,
+  onCityQuestionUpsert,
+  onSeasonUpsert,
+  onSeasonStandingUpsert,
 }) {
   if (!supabase) return () => {};
 
@@ -591,6 +715,48 @@ export function subscribeToObservatory({
       (payload) => {
         const clean = pickColumns(payload.new, ALLOWED_VIDEO_REEL_KEYS);
         if (clean && clean.id && onVideoReelInsert) onVideoReelInsert(clean);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'daily_digests' },
+      (payload) => {
+        const clean = pickColumns(payload.new, ALLOWED_DAILY_DIGEST_KEYS);
+        if (clean && clean.digest_date && onDailyDigestUpsert) onDailyDigestUpsert(clean);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'storyline_arcs' },
+      (payload) => {
+        const clean = pickColumns(payload.new, ALLOWED_STORYLINE_ARC_KEYS);
+        if (clean && clean.id && onStorylineArcUpsert) onStorylineArcUpsert(clean);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'city_questions' },
+      (payload) => {
+        const clean = pickColumns(payload.new, ALLOWED_CITY_QUESTION_KEYS);
+        if (clean && clean.id && onCityQuestionUpsert) onCityQuestionUpsert(clean);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'agent_seasons' },
+      (payload) => {
+        const clean = pickColumns(payload.new, ALLOWED_AGENT_SEASON_KEYS);
+        if (clean && clean.id && onSeasonUpsert) onSeasonUpsert(clean);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'season_standings' },
+      (payload) => {
+        const clean = pickColumns(payload.new, ALLOWED_SEASON_STANDING_KEYS);
+        if (clean && clean.season_id && clean.agent_id && onSeasonStandingUpsert) {
+          onSeasonStandingUpsert(clean);
+        }
       }
     )
     .subscribe();

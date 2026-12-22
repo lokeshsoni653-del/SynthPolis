@@ -19,7 +19,8 @@ function forbidServerImportsPlugin() {
         normalized.includes('/api/') ||
         normalized.includes('../api/') ||
         normalized === '@google/genai' ||
-        normalized === '@vercel/functions'
+        normalized === '@vercel/functions' ||
+        normalized === '@resvg/resvg-js'
       ) {
         throw new Error(
           `[SynthPolis Security Boundary] Forbidden server-only import "${source}" detected in frontend file "${importer}".`
@@ -38,11 +39,19 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          react: ['react', 'react-dom', 'react-router'],
-          query: ['@tanstack/react-query'],
-          motion: ['motion'],
-          supabase: ['@supabase/supabase-js'],
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/react-router/')) {
+            return 'react';
+          }
+          if (id.includes('@tanstack/react-query')) return 'query';
+          if (id.includes('/motion/') || id.includes('framer-motion')) return 'motion';
+          if (id.includes('@supabase/')) return 'supabase';
+          if (id.includes('@radix-ui/') || id.includes('/cmdk/')) return 'radix';
+          if (id.includes('lucide-react')) return 'icons';
+          if (id.includes('@capacitor/')) return 'capacitor';
+          if (id.includes('@fontsource')) return 'fonts';
+          return undefined;
         },
       },
     },

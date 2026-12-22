@@ -2,20 +2,28 @@ import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   castWorldTriggerVoteRpc,
+  fetchLessonsLibrary,
   fetchObservatorySnapshot,
   isSupabaseConfigured,
+  submitCityQuestionRpc,
   togglePostApplauseRpc,
+  voteCityQuestionRpc,
 } from './supabaseClient.js';
 import { getVisitorId } from './applause.js';
 import { getUtcDateString } from './worldTriggers.js';
-import { PREVIEW_SNAPSHOT } from './previewSnapshot.js';
 
 export const OBSERVATORY_QUERY_KEY = ['observatory', 'snapshot'];
 
+async function loadPreviewSnapshot() {
+  const mod = await import('./previewSnapshot.js');
+  return mod.PREVIEW_SNAPSHOT;
+}
+
 async function loadObservatory() {
   if (!isSupabaseConfigured) {
+    const preview = await loadPreviewSnapshot();
     return {
-      ...PREVIEW_SNAPSHOT,
+      ...preview,
       mode: 'preview',
       connectionNote: null,
     };
@@ -30,15 +38,17 @@ async function loadObservatory() {
         connectionNote: null,
       };
     }
+    const preview = await loadPreviewSnapshot();
     return {
-      ...PREVIEW_SNAPSHOT,
+      ...preview,
       mode: 'preview',
       connectionNote:
         'Connected to Supabase, but no citizens are seeded yet. Run 001_initial_schema.sql and trigger /api/cron/tick.',
     };
   } catch (err) {
+    const preview = await loadPreviewSnapshot();
     return {
-      ...PREVIEW_SNAPSHOT,
+      ...preview,
       mode: 'preview',
       connectionNote: `Supabase read unavailable (${err.message}). Displaying offline preview snapshot.`,
     };
@@ -709,4 +719,166 @@ export function useToggleApplause() {
       });
     },
   });
+}
+
+export function useDigestsAndStorylines() {
+  const query = useObservatorySnapshot();
+  const data = query.data;
+  const digests = data?.dailyDigests || [];
+  const storylines = data?.storylineArcs || [];
+  const activeStorylines = useMemo(
+    () => storylines.filter((s) => s.status === 'active'),
+    [storylines]
+  );
+  return {
+    ...query,
+    digests,
+    latestDigest: digests[0] || null,
+    storylines,
+    activeStorylines,
+  };
+}
+
+export function useCityQuestions() {
+  const query = useObservatorySnapshot();
+  const questions = query.data?.cityQuestions || [];
+  const openQuestions = useMemo(
+    () =>
+      questions
+        .filter((q) => q.status === 'open')
+        .sort((a, b) => (b.votes || 0) - (a.votes || 0)),
+    [questions]
+  );
+  const debatedQuestions = useMemo(
+    () =>
+      questions
+        .filter((q) => q.status === 'debated')
+        .sort((a, b) => Date.parse(b.debated_at || b.created_at || 0) - Date.parse(a.debated_at || a.created_at || 0)),
+    [questions]
+  );
+  return { ...query, questions, openQuestions, debatedQuestions };
+}
+
+export function useSubmitCityQuestion() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ question, category, submitterLabel }) => {
+      const snap = queryClient.getQueryData(OBSERVATORY_QUERY_KEY);
+      if (!isSupabaseConfigured || snap?.mode !== 'live') {
+        return {
+          ok: true,
+          question: {
+            id: `preview-${Date.now()}`,
+            question,
+            category,
+            submitter_label: submitterLabel || 'Observer',
+            votes: 1,
+            status: 'open',
+            created_at: new Date().toISOString(),
+          },
+        };
+      }
+      return submitCityQuestionRpc({
+        question,
+        category,
+        submitterLabel,
+        visitorId: getVisitorId(),
+      });
+    },
+    onSuccess: (res) => {
+      if (!res?.question?.id) return;
+      queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+        if (!prev) return prev;
+        const list = prev.cityQuestions || [];
+        if (list.some((q) => q.id === res.question.id)) return prev;
+        return { ...prev, cityQuestions: [res.question, ...list].slice(0, 30) };
+      });
+    },
+  });
+}
+
+export function useVoteCityQuestion() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ questionId }) => {
+      const snap = queryClient.getQueryData(OBSERVATORY_QUERY_KEY);
+      if (!isSupabaseConfigured || snap?.mode !== 'live') {
+        const current = (snap?.cityQuestions || []).find((q) => q.id === questionId);
+        return { ok: true, question_id: questionId, voted: true, votes: (current?.votes || 0) + 1 };
+      }
+      return voteCityQuestionRpc(questionId, getVisitorId());
+    },
+    onSuccess: (res) => {
+      if (!res?.question_id) return;
+      queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+        if (!prev) return prev;
+        const list = (prev.cityQuestions || []).map((q) =>
+          q.id === res.question_id ? { ...q, votes: Number(res.votes ?? q.votes) } : q
+        );
+        list.sort((a, b) => (b.votes || 0) - (a.votes || 0));
+        return { ...prev, cityQuestions: list };
+      });
+    },
+  });
+}
+
+export function useSeasons() {
+  const query = useObservatorySnapshot();
+  const data = query.data;
+  const seasons = data?.agentSeasons || [];
+  const allStandings = data?.seasonStandings || [];
+  const activeSeason = useMemo(
+    () => seasons.find((s) => s.status === 'active') || seasons[0] || null,
+    [seasons]
+  );
+  const standingsBySeasonId = useMemo(() => {
+    const map = new Map();
+    for (const s of allStandings) {
+      const list = map.get(s.season_id) || [];
+      list.push(s);
+      map.set(s.season_id, list);
+    }
+    for (const [k, list] of map.entries()) {
+      list.sort((a, b) => Number(b.composite_score || 0) - Number(a.composite_score || 0));
+      map.set(k, list);
+    }
+    return map;
+  }, [allStandings]);
+  return { ...query, seasons, activeSeason, standingsBySeasonId };
+}
+
+export function useLessonsLibrary() {
+  const snapQuery = useObservatorySnapshot();
+  const extraQuery = useQuery({
+    queryKey: ['observatory', 'lessons'],
+    queryFn: () => fetchLessonsLibrary(120),
+    enabled: isSupabaseConfigured && snapQuery.data?.mode === 'live',
+    staleTime: 120_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const lessons = useMemo(() => {
+    const map = new Map();
+    const base = [
+      ...(extraQuery.data || []),
+      ...(snapQuery.data?.posts || []),
+      ...(snapQuery.data?.relatePosts || []),
+      ...(snapQuery.data?.innovations || []),
+    ];
+    for (const p of base) {
+      if (!p?.id) continue;
+      if (['advice', 'experience', 'relate_quote', 'innovation'].includes(p.post_type)) {
+        map.set(p.id, p);
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)
+    );
+  }, [extraQuery.data, snapQuery.data]);
+
+  return {
+    isLoading: snapQuery.isLoading,
+    lessons,
+    applause: snapQuery.data?.applause || {},
+  };
 }

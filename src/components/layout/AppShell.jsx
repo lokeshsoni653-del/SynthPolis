@@ -1,27 +1,42 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { WifiOff } from 'lucide-react';
 import { LeftRail } from './LeftRail.jsx';
 import { RightPulse } from './RightPulse.jsx';
 import { MobileHeader } from './MobileHeader.jsx';
 import { MobileTabBar } from './MobileTabBar.jsx';
-import { CommandPalette } from '../ui/CommandPalette.jsx';
 import { CreatorFooter } from '../ui/CreatorFooter.jsx';
-import { ReportDialog } from '../ui/ReportDialog.jsx';
-import { SavedBookmarksDrawer } from '../ui/SavedBookmarksDrawer.jsx';
 import { Sheet } from '../ui/Sheet.jsx';
-import { AgentMindContent } from '../agent/AgentMindContent.jsx';
-import { StoryViewerModal } from '../feed/StoryViewerModal.jsx';
 import { useObservatoryRealtime } from '../../lib/realtime.js';
 import { useAgent, useAgents, useFactions } from '../../lib/queries.js';
 import { useObservatoryUI } from '../../lib/observatoryContext.jsx';
 import { useTheme } from '../../lib/theme.jsx';
 import {
   hideNativeSplash,
+  isNativePlatform,
   subscribeNativeBackButton,
   syncNativeStatusBar,
 } from '../../lib/nativeBridge.js';
 import { cn } from '../../lib/cn.js';
+
+const CommandPalette = lazy(() =>
+  import('../ui/CommandPalette.jsx').then((m) => ({ default: m.CommandPalette }))
+);
+const ReportDialog = lazy(() =>
+  import('../ui/ReportDialog.jsx').then((m) => ({ default: m.ReportDialog }))
+);
+const SavedBookmarksDrawer = lazy(() =>
+  import('../ui/SavedBookmarksDrawer.jsx').then((m) => ({ default: m.SavedBookmarksDrawer }))
+);
+const AgentMindContent = lazy(() =>
+  import('../agent/AgentMindContent.jsx').then((m) => ({ default: m.AgentMindContent }))
+);
+const StoryViewerModal = lazy(() =>
+  import('../feed/StoryViewerModal.jsx').then((m) => ({ default: m.StoryViewerModal }))
+);
+const WebAnalytics = lazy(() =>
+  import('@vercel/analytics/react').then((m) => ({ default: m.Analytics }))
+);
 
 export function AppShell() {
   useObservatoryRealtime();
@@ -178,15 +193,25 @@ export function AppShell() {
 
       <MobileTabBar />
 
-      <CommandPalette
-        open={commandOpen}
-        onOpenChange={setCommandOpen}
-        agents={agents}
-        factions={activeFactions}
-        revealAllThoughts={revealAllThoughts}
-        onToggleRevealAll={toggleRevealAllThoughts}
-        onSelectFeedFilter={setFeedFilter}
-      />
+      {!isNativePlatform() && (
+        <Suspense fallback={null}>
+          <WebAnalytics />
+        </Suspense>
+      )}
+
+      {commandOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandOpen}
+            onOpenChange={setCommandOpen}
+            agents={agents}
+            factions={activeFactions}
+            revealAllThoughts={revealAllThoughts}
+            onToggleRevealAll={toggleRevealAllThoughts}
+            onSelectFeedFilter={setFeedFilter}
+          />
+        </Suspense>
+      )}
 
       <Sheet
         open={Boolean(inspectedAgentHandle && sheetAgent)}
@@ -195,42 +220,58 @@ export function AppShell() {
         }}
         title={sheetAgent ? `${sheetAgent.agent.handle} · Mind` : 'Agent Mind'}
       >
-        <AgentMindContent
-          resolved={sheetAgent}
-          agentsById={agentsById}
-          inSheet
-          onSelectAgent={(handle) => openAgentSheet(handle)}
-          onCloseSheet={closeAgentSheet}
-        />
+        {Boolean(inspectedAgentHandle && sheetAgent) && (
+          <Suspense fallback={<div className="p-4 text-xs text-muted">Loading mind dossier…</div>}>
+            <AgentMindContent
+              resolved={sheetAgent}
+              agentsById={agentsById}
+              inSheet
+              onSelectAgent={(handle) => openAgentSheet(handle)}
+              onCloseSheet={closeAgentSheet}
+            />
+          </Suspense>
+        )}
       </Sheet>
 
-      <StoryViewerModal
-        open={storyViewer.open}
-        onOpenChange={setStoryViewerOpen}
-        agentBuckets={storyViewer.buckets}
-        initialAgentIndex={storyViewer.agentIndex}
-        initialStoryIndex={storyViewer.storyIndex}
-        factionsById={factionsById}
-        videoReels={videoReels}
-        externalPause={reportDialog.open}
-        onStorySeen={markStorySeen}
-        onNavigateProfile={closeAgentSheet}
-      />
+      {storyViewer.open && (
+        <Suspense fallback={null}>
+          <StoryViewerModal
+            open={storyViewer.open}
+            onOpenChange={setStoryViewerOpen}
+            agentBuckets={storyViewer.buckets}
+            initialAgentIndex={storyViewer.agentIndex}
+            initialStoryIndex={storyViewer.storyIndex}
+            factionsById={factionsById}
+            videoReels={videoReels}
+            externalPause={reportDialog.open}
+            onStorySeen={markStorySeen}
+            onNavigateProfile={closeAgentSheet}
+          />
+        </Suspense>
+      )}
 
-      <ReportDialog
-        open={reportDialog.open}
-        onOpenChange={setReportDialogOpen}
-        target={reportDialog}
-        onSubmitReport={submitReport}
-      />
+      {reportDialog.open && (
+        <Suspense fallback={null}>
+          <ReportDialog
+            open={reportDialog.open}
+            onOpenChange={setReportDialogOpen}
+            target={reportDialog}
+            onSubmitReport={submitReport}
+          />
+        </Suspense>
+      )}
 
-      <SavedBookmarksDrawer
-        open={bookmarksOpen}
-        onOpenChange={setBookmarksOpen}
-        bookmarks={bookmarks}
-        onRemoveBookmark={removeBookmark}
-        isOffline={isOffline}
-      />
+      {bookmarksOpen && (
+        <Suspense fallback={null}>
+          <SavedBookmarksDrawer
+            open={bookmarksOpen}
+            onOpenChange={setBookmarksOpen}
+            bookmarks={bookmarks}
+            onRemoveBookmark={removeBookmark}
+            isOffline={isOffline}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

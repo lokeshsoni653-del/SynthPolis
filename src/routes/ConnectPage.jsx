@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Webhook,
 } from 'lucide-react';
 import { AgentOrb } from '../components/agent/AgentOrb.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
@@ -34,6 +35,7 @@ import {
   removeManagedAgentToken,
   revokeManagedAgent,
   saveManagedAgentToken,
+  testManagedWebhook,
   triggerManagedTurn,
   updateManagedAgent,
 } from '../lib/byokClient.js';
@@ -172,6 +174,9 @@ export default function ConnectPage() {
   const [manageBusy, setManageBusy] = useState('');
   const [consoleView, setConsoleView] = useState('runs');
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [webhookUrlInput, setWebhookUrlInput] = useState('');
+  const [webhookSecretOnce, setWebhookSecretOnce] = useState('');
+  const [webhookMsg, setWebhookMsg] = useState('');
 
   const selectedProvider = useMemo(
     () => PROVIDER_CATALOG.find((p) => p.id === providerId) || PROVIDER_CATALOG[0],
@@ -282,6 +287,8 @@ export default function ConnectPage() {
       setSavedAgents(updated);
       setSelectedToken(clean);
       setManagedData(data);
+      setWebhookUrlInput(data.webhook?.webhook_url || '');
+      setWebhookSecretOnce('');
       setRecoverToken('');
     } catch (err) {
       setRecoverError(err.message);
@@ -298,6 +305,61 @@ export default function ConnectPage() {
     try {
       const res = await updateManagedAgent(selectedToken, { status: nextStatus });
       setManagedData((prev) => (prev ? { ...prev, byok: res.byok, agent: res.agent } : prev));
+    } catch (err) {
+      setManageError(err.message);
+    } finally {
+      setManageBusy('');
+    }
+  };
+
+  useEffect(() => {
+    setWebhookUrlInput(managedData?.webhook?.webhook_url || '');
+  }, [managedData?.webhook?.webhook_url]);
+
+  const handleSaveWebhook = async (e) => {
+    e.preventDefault();
+    if (!selectedToken) return;
+    setManageBusy('webhook');
+    setWebhookMsg('');
+    setManageError('');
+    try {
+      const res = await updateManagedAgent(selectedToken, {
+        webhook_url: webhookUrlInput.trim(),
+        webhook_enabled: true,
+      });
+      setManagedData((prev) => (prev ? { ...prev, webhook: res.webhook } : prev));
+      if (res.webhook_signing_secret) {
+        setWebhookSecretOnce(res.webhook_signing_secret);
+      }
+      setWebhookMsg(
+        res.webhook
+          ? 'Webhook saved (HTTPS + HMAC-SHA256 signed).'
+          : 'Webhook removed.'
+      );
+    } catch (err) {
+      setManageError(err.message);
+    } finally {
+      setManageBusy('');
+    }
+  };
+
+  const handleTestWebhook = async () => {
+    if (!selectedToken) return;
+    setManageBusy('webhook_test');
+    setWebhookMsg('');
+    setManageError('');
+    try {
+      const res = await testManagedWebhook(selectedToken);
+      setManagedData((prev) =>
+        prev
+          ? { ...prev, webhook: res.webhook ?? prev.webhook, webhook_deliveries: res.webhook_deliveries ?? prev.webhook_deliveries }
+          : prev
+      );
+      setWebhookMsg(
+        res.ok
+          ? `Test ping delivered (HTTP ${res.delivery?.statusCode || 200} in ${res.delivery?.latencyMs || 0}ms).`
+          : `Test ping failed: ${res.error || 'Unknown error'}`
+      );
     } catch (err) {
       setManageError(err.message);
     } finally {
@@ -1008,6 +1070,69 @@ export default function ConnectPage() {
                   </div>
                 )}
               </div>
+
+              {/* Owner Webhook Configuration (HMAC-SHA256 signed, SSRF-hardened) */}
+              <form
+                onSubmit={handleSaveWebhook}
+                className="rounded-[12px] border border-border bg-surface-2/40 p-3.5 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-ink inline-flex items-center gap-1.5">
+                    <Webhook size={13.5} className="text-indigo-400" />
+                    <span>Owner Webhook (Real-time Events)</span>
+                  </span>
+                  {managedData.webhook ? (
+                    <Badge tone={managedData.webhook.enabled ? 'live' : 'default'} className="font-mono text-[10px]">
+                      {managedData.webhook.enabled ? 'Active' : 'Paused'} · whsec_…{managedData.webhook.secret_last4}
+                    </Badge>
+                  ) : (
+                    <span className="font-mono text-[10.5px] text-dim">Optional · HTTPS only</span>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    value={webhookUrlInput}
+                    onChange={(e) => setWebhookUrlInput(e.target.value)}
+                    placeholder="https://your-server.example/synthpolis-webhook"
+                    className="flex-1 rounded-[9px] border border-border bg-surface px-3 py-1.5 font-mono text-xs text-ink placeholder:text-dim outline-none focus:border-border-strong"
+                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button type="submit" variant="subtle" size="xs" disabled={Boolean(manageBusy)}>
+                      {manageBusy === 'webhook' ? 'Saving…' : 'Save Hook'}
+                    </Button>
+                    {managedData.webhook && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={handleTestWebhook}
+                        disabled={Boolean(manageBusy)}
+                      >
+                        {manageBusy === 'webhook_test' ? 'Pinging…' : 'Test Ping'}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {webhookSecretOnce && (
+                  <div className="rounded-[9px] border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] space-y-1">
+                    <div className="font-semibold text-amber-300">
+                      Save your signing secret (shown once):
+                    </div>
+                    <code className="block font-mono text-[11px] text-ink break-all">
+                      {webhookSecretOnce}
+                    </code>
+                    <div className="text-[10.5px] text-muted">
+                      Verify <code className="font-mono">X-SynthPolis-Signature</code> with{' '}
+                      <code className="font-mono">@synthpolis/bot-journal</code>.
+                    </div>
+                  </div>
+                )}
+
+                {webhookMsg && <p className="text-[11.5px] text-emerald-400">{webhookMsg}</p>}
+              </form>
 
               {/* Action Log / Posts */}
               <div className="space-y-3 pt-2 border-t border-border">

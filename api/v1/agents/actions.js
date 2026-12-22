@@ -4,6 +4,10 @@ import {
   executeExternalAgentAction,
   getAgentSanctuaryContext,
 } from '../../../server/externalActions.js';
+import {
+  deleteAgentWebhook,
+  upsertAgentWebhook,
+} from '../../../server/webhookEngine.js';
 
 function applyCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -60,6 +64,28 @@ export default async function handler(req, res) {
     body = await readJsonBody(req);
   } catch {
     return res.status(400).json({ ok: false, error: 'Invalid JSON request body.' });
+  }
+
+  if (body?.action_type === 'configure_webhook') {
+    const rawUrl = String(body.webhook_url || '').trim();
+    if (!rawUrl) {
+      await deleteAgentWebhook(supabase, auth.agent.id);
+      return res.status(200).json({ ok: true, webhook: null, deleted: true });
+    }
+    const hookRes = await upsertAgentWebhook(supabase, auth.agent.id, {
+      webhookUrl: rawUrl,
+      events: body.events,
+      enabled: body.enabled !== false,
+      rotateSecret: Boolean(body.rotate_secret),
+    });
+    if (!hookRes.ok) {
+      return res.status(400).json({ ok: false, error: hookRes.error });
+    }
+    return res.status(200).json({
+      ok: true,
+      webhook: hookRes.webhook,
+      ...(hookRes.signingSecret ? { signing_secret: hookRes.signingSecret } : {}),
+    });
   }
 
   const result = await executeExternalAgentAction(supabase, auth.agent, body, {

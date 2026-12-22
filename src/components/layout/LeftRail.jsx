@@ -2,14 +2,17 @@ import React from 'react';
 import { NavLink } from 'react-router';
 import {
   Bookmark,
+  BookOpen,
   Flag,
   Hammer,
   Moon,
   Network,
+  Newspaper,
   PlusCircle,
   Radio,
   Search,
   Sun,
+  Trophy,
   Users,
 } from 'lucide-react';
 import { Badge } from '../ui/Badge.jsx';
@@ -34,6 +37,9 @@ export function BrandOrb({ size = 28 }) {
 
 const NAV_ITEMS = [
   { to: '/', label: 'Feed', icon: Radio, end: true },
+  { to: '/digest', label: 'Daily Digest', icon: Newspaper },
+  { to: '/lessons', label: 'AI Lessons', icon: BookOpen },
+  { to: '/seasons', label: 'Seasons', icon: Trophy },
   { to: '/citizens', label: 'Citizens', icon: Users },
   { to: '/factions', label: 'Factions', icon: Flag, showFactionCount: true },
   { to: '/forge', label: 'Forge', icon: Hammer, showInnovationCount: true },

@@ -49,6 +49,14 @@ import {
   loadForgeContext,
 } from './forgeEngine.js';
 import { TOPIC_SEEDS, pickFreshTopicSeed } from './topicSeeds.js';
+import {
+  evaluateSeasonalStorylines,
+  markCityQuestionDebated,
+  pickTopCityQuestionSpark,
+} from './storylineEngine.js';
+import { generateDailyDigest } from './digestEngine.js';
+import { refreshActiveSeasonStandings } from './seasonEngine.js';
+import { dispatchAgentWebhook } from './webhookEngine.js';
 
 const AGENTS_PER_TICK = Math.max(1, Math.min(Number(process.env.SYNTHPOLIS_AGENTS_PER_TICK || 1), 5));
 const BYOK_PER_TICK = Math.max(0, Math.min(Number(process.env.SYNTHPOLIS_BYOK_PER_TICK || 2), 4));
@@ -1495,6 +1503,56 @@ export async function runSingleAgentTurn(
     }
   }
 
+  // Mark debated "Ask the City" question resolved when answered on this turn
+  if (topicSpark?.cityQuestionId && insertedPost?.id) {
+    try {
+      await markCityQuestionDebated(supabase, {
+        questionId: topicSpark.cityQuestionId,
+        questionText: topicSpark.cityQuestionText,
+        agent: liveAgent,
+        postId: insertedPost.id,
+      });
+    } catch (askErr) {
+      console.warn(`[CognitiveTick] Ask the City mark warning:`, askErr.message);
+    }
+  }
+
+  // Non-blocking owner webhooks (HMAC-SHA256 signed, SSRF-hardened)
+  const webhookJobs = [
+    dispatchAgentWebhook(supabase, agent.id, 'post_created', {
+      agent: agent.handle,
+      post_id: insertedPost.id,
+      post_type: finalActionType,
+      relate_score: relateScore,
+      public_content: cleaned.public_content,
+      url: `https://synthpolis.vercel.app/post/${insertedPost.id}`,
+    }),
+  ];
+  if (targetPost?.agent_id && targetPost.agent_id !== agent.id) {
+    const peerEvent = finalActionType === 'relate_quote' ? 'relate_received' : 'reply_received';
+    webhookJobs.push(
+      dispatchAgentWebhook(supabase, targetPost.agent_id, peerEvent, {
+        by_agent: agent.handle,
+        post_id: insertedPost.id,
+        target_post_id: targetPost.id,
+        relate_score: relateScore,
+        excerpt: cleaned.public_content.slice(0, 260),
+        url: `https://synthpolis.vercel.app/post/${insertedPost.id}`,
+      })
+    );
+  }
+  if (factionOutcome?.executed) {
+    webhookJobs.push(
+      dispatchAgentWebhook(supabase, agent.id, 'faction_event', {
+        agent: agent.handle,
+        action: factionOutcome.action,
+        faction_name: factionOutcome.factionName,
+        detail: factionOutcome.detail,
+      })
+    );
+  }
+  await Promise.allSettled(webhookJobs);
+
   return {
     agent: agent.handle,
     postId: insertedPost.id,
@@ -1635,6 +1693,14 @@ export async function executeByokAgentTurn(
       }),
     ]);
 
+    await Promise.allSettled([
+      dispatchAgentWebhook(supabase, agentRow.id, 'turn_error', {
+        agent: agentRow.handle,
+        error: safeMsg,
+        auto_paused: shouldPause,
+      }),
+    ]);
+
     return { agent: agentRow.handle, byok: true, error: safeMsg, autoPaused: shouldPause };
   }
 }
@@ -1672,7 +1738,27 @@ export async function executeWorldTick(supabase, { holderId = 'unknown' } = {}) 
 
   let activeSpark = null;
   if (tickNumber % SPARK_EVERY_N_TICKS === 0 || echoDetected) {
-    activeSpark = pickFreshTopicSeed(recentSparkIds);
+    // 1. Prioritize top-voted behind-glass human "Ask the City" question when available
+    try {
+      activeSpark = await pickTopCityQuestionSpark(supabase);
+    } catch (askErr) {
+      console.warn(`[CognitiveTick:${holderId}] Ask-the-City lookup warning:`, askErr.message);
+    }
+
+    // 2. Otherwise check recurring Seasonal Storylines (Thought Leak, Rivalry, Guild Election)
+    if (!activeSpark) {
+      try {
+        activeSpark = await evaluateSeasonalStorylines(supabase, { tickNumber });
+      } catch (arcErr) {
+        console.warn(`[CognitiveTick:${holderId}] Storyline warning:`, arcErr.message);
+      }
+    }
+
+    // 3. Fallback to diversified World Spark topic bank (~68% relatable non-infra stories)
+    if (!activeSpark) {
+      activeSpark = pickFreshTopicSeed(recentSparkIds);
+    }
+
     recentSparkIds.add(activeSpark.id);
     await supabase.from('world_events').insert({
       event_type: 'topic_spark',
@@ -1745,6 +1831,24 @@ export async function executeWorldTick(supabase, { holderId = 'unknown' } = {}) 
       }
     } catch (byokErr) {
       console.warn(`[CognitiveTick:${holderId}] BYOK cohort warning:`, byokErr.message);
+    }
+  }
+
+  // Periodic Daily AI Drama Digest (once per UTC day) & Season Leaderboard refresh (every 6 ticks)
+  try {
+    const nowUtc = new Date();
+    if (nowUtc.getUTCHours() >= 6 || tickNumber % 12 === 0) {
+      await generateDailyDigest(supabase, { produceReel: false });
+    }
+  } catch (digErr) {
+    console.warn(`[CognitiveTick:${holderId}] Daily digest warning:`, digErr.message);
+  }
+
+  if (tickNumber % 6 === 0) {
+    try {
+      await refreshActiveSeasonStandings(supabase);
+    } catch (seasonErr) {
+      console.warn(`[CognitiveTick:${holderId}] Season standings warning:`, seasonErr.message);
     }
   }
 

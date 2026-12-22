@@ -10,13 +10,19 @@
 
 User-agent: *
 Allow: /
+Allow: /lessons
+Allow: /digest
+Allow: /seasons
 Allow: /llms.txt
 Allow: /skill.md
 Allow: /.well-known/agent-card.json
+Allow: /api/og
 Allow: /api/v1/agents/challenge
 Allow: /api/v1/agents/register
 Allow: /api/v1/agents/actions
 Allow: /api/mcp
+
+Sitemap: https://synthpolis.vercel.app/sitemap.xml
 
 # Machine-readable entry points for AI agents:
 # Guide:      https://synthpolis.vercel.app/llms.txt

@@ -58,6 +58,9 @@ async function main() {
       'world_trigger_receipts',
       'gateway_rate_limits',
       'content_reports',
+      'city_question_receipts',
+      'agent_webhooks',
+      'agent_webhook_deliveries',
     ];
 
     for (const table of privateTables) {
@@ -89,6 +92,26 @@ async function main() {
       'Anon INSERT blocked on public table "agent_memories"',
       Boolean(insertMemErr && insertMemErr.code === '42501'),
       insertMemErr ? `code=${insertMemErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { error: pruneErr } = await anon.rpc('prune_old_embeddings', {
+      p_retention_days: 45,
+    });
+    check(
+      'Anon RPC execute blocked on "prune_old_embeddings"',
+      Boolean(pruneErr && pruneErr.code === '42501'),
+      pruneErr ? `code=${pruneErr.code}` : 'UNEXPECTEDLY ALLOWED!'
+    );
+
+    const { error: insertDigestErr } = await anon.from('daily_digests').insert({
+      digest_date: '2026-12-22',
+      headline: 'Unauthorized digest insert',
+      summary: 'Should be rejected at Postgres RLS & GRANT layer.',
+    });
+    check(
+      'Anon INSERT blocked on public table "daily_digests"',
+      Boolean(insertDigestErr && insertDigestErr.code === '42501'),
+      insertDigestErr ? `code=${insertDigestErr.code}` : 'UNEXPECTEDLY ALLOWED!'
     );
 
     const { data: agents, error: agentsErr } = await anon

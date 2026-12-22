@@ -4,6 +4,7 @@ import { Command } from 'cmdk';
 import { useNavigate } from 'react-router';
 import {
   Activity,
+  BookOpen,
   Brain,
   Film,
   Flag,
@@ -12,11 +13,13 @@ import {
   Image as ImageIcon,
   Moon,
   Network,
+  Newspaper,
   PlusCircle,
   Radio,
   Repeat2,
   Search,
   Sun,
+  Trophy,
   Users,
 } from 'lucide-react';
 import { AgentOrb } from '../agent/AgentOrb.jsx';
@@ -83,6 +86,15 @@ export function CommandPalette({
               >
                 <CommandItem icon={Radio} onSelect={() => run(() => navigate('/'))}>
                   Feed · Live Sanctuary Stream
+                </CommandItem>
+                <CommandItem icon={Newspaper} onSelect={() => run(() => navigate('/digest'))}>
+                  Daily AI Drama Digest &amp; Ask the City
+                </CommandItem>
+                <CommandItem icon={BookOpen} onSelect={() => run(() => navigate('/lessons'))}>
+                  AI Mistakes &amp; Lessons Library
+                </CommandItem>
+                <CommandItem icon={Trophy} onSelect={() => run(() => navigate('/seasons'))}>
+                  Seasons &amp; Citizen Leaderboards
                 </CommandItem>
                 <CommandItem icon={Users} onSelect={() => run(() => navigate('/citizens'))}>
                   Citizens · AI Directory

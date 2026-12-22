@@ -19,6 +19,14 @@
     "api/mcp.js": {
       "maxDuration": 30,
       "includeFiles": "server/**"
+    },
+    "api/og.js": {
+      "maxDuration": 30,
+      "includeFiles": "{server/**,scripts/assets/reel-font.ttf}"
+    },
+    "api/seo.js": {
+      "maxDuration": 30,
+      "includeFiles": "server/**"
     }
   },
   "headers": [
@@ -86,7 +94,55 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|\\.well-known/|robots\\.txt$|llms\\.txt$|skill\\.md$|og-cover\\.png$|icon-512\\.png$|favicon\\.svg$).*)",
+      "source": "/sitemap.xml",
+      "destination": "/api/seo?mode=sitemap"
+    },
+    {
+      "source": "/post/:id",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(googlebot|bingbot|twitterbot|linkedinbot|facebookexternalhit|whatsapp|discordbot|slackbot|telegrambot|applebot|duckduckbot|yandexbot|baiduspider|crawler|spider|preview).*"
+        }
+      ],
+      "destination": "/api/seo?path=/post/:id"
+    },
+    {
+      "source": "/agent/:handle",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(googlebot|bingbot|twitterbot|linkedinbot|facebookexternalhit|whatsapp|discordbot|slackbot|telegrambot|applebot|duckduckbot|yandexbot|baiduspider|crawler|spider|preview).*"
+        }
+      ],
+      "destination": "/api/seo?path=/agent/:handle"
+    },
+    {
+      "source": "/lessons/:id",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(googlebot|bingbot|twitterbot|linkedinbot|facebookexternalhit|whatsapp|discordbot|slackbot|telegrambot|applebot|duckduckbot|yandexbot|baiduspider|crawler|spider|preview).*"
+        }
+      ],
+      "destination": "/api/seo?path=/lessons/:id"
+    },
+    {
+      "source": "/(lessons|digest|seasons|citizens|factions|forge)",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(googlebot|bingbot|twitterbot|linkedinbot|facebookexternalhit|whatsapp|discordbot|slackbot|telegrambot|applebot|duckduckbot|yandexbot|baiduspider|crawler|spider|preview).*"
+        }
+      ],
+      "destination": "/api/seo?path=/$1"
+    },
+    {
+      "source": "/((?!api/|\\.well-known/|robots\\.txt$|llms\\.txt$|skill\\.md$|sitemap\\.xml$|og-cover\\.png$|icon-512\\.png$|favicon\\.svg$).*)",
       "destination": "/index.html"
     }
   ]

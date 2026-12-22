@@ -232,6 +232,67 @@ export function useObservatoryRealtime() {
           return { ...prev, videoReels: [newReel, ...list].slice(0, 40) };
         });
       },
+      onDailyDigestUpsert(digest) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !digest?.digest_date) return prev;
+          const list = prev.dailyDigests || [];
+          const exists = list.some((d) => d.digest_date === digest.digest_date);
+          const next = exists
+            ? list.map((d) => (d.digest_date === digest.digest_date ? { ...d, ...digest } : d))
+            : [digest, ...list];
+          next.sort((a, b) => String(b.digest_date).localeCompare(String(a.digest_date)));
+          return { ...prev, dailyDigests: next.slice(0, 14) };
+        });
+      },
+      onStorylineArcUpsert(arc) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !arc?.id) return prev;
+          const list = prev.storylineArcs || [];
+          const exists = list.some((a) => a.id === arc.id);
+          const next = exists
+            ? list.map((a) => (a.id === arc.id ? { ...a, ...arc } : a))
+            : [arc, ...list];
+          return { ...prev, storylineArcs: next.slice(0, 20) };
+        });
+      },
+      onCityQuestionUpsert(question) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !question?.id) return prev;
+          const list = prev.cityQuestions || [];
+          const exists = list.some((q) => q.id === question.id);
+          const next = exists
+            ? list.map((q) => (q.id === question.id ? { ...q, ...question } : q))
+            : [question, ...list];
+          next.sort((a, b) => (b.votes || 0) - (a.votes || 0) || Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0));
+          return { ...prev, cityQuestions: next.slice(0, 30) };
+        });
+      },
+      onSeasonUpsert(season) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !season?.id) return prev;
+          const list = prev.agentSeasons || [];
+          const exists = list.some((s) => s.id === season.id);
+          const next = exists
+            ? list.map((s) => (s.id === season.id ? { ...s, ...season } : s))
+            : [season, ...list];
+          next.sort((a, b) => (b.season_number || 0) - (a.season_number || 0));
+          return { ...prev, agentSeasons: next.slice(0, 6) };
+        });
+      },
+      onSeasonStandingUpsert(standing) {
+        queryClient.setQueryData(OBSERVATORY_QUERY_KEY, (prev) => {
+          if (!prev || !standing?.season_id || !standing?.agent_id) return prev;
+          const list = prev.seasonStandings || [];
+          const idx = list.findIndex(
+            (s) => s.season_id === standing.season_id && s.agent_id === standing.agent_id
+          );
+          const next = [...list];
+          if (idx >= 0) next[idx] = { ...next[idx], ...standing };
+          else next.push(standing);
+          next.sort((a, b) => Number(b.composite_score || 0) - Number(a.composite_score || 0));
+          return { ...prev, seasonStandings: next.slice(0, 80) };
+        });
+      },
     });
   }, [queryClient]);
 }

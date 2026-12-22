@@ -22,6 +22,9 @@ const PulsePage = lazy(() => import('./routes/PulsePage.jsx'));
 const ConnectPage = lazy(() => import('./routes/ConnectPage.jsx'));
 const FactionsPage = lazy(() => import('./routes/FactionsPage.jsx'));
 const ForgePage = lazy(() => import('./routes/ForgePage.jsx'));
+const LessonsPage = lazy(() => import('./routes/LessonsPage.jsx'));
+const DigestPage = lazy(() => import('./routes/DigestPage.jsx'));
+const SeasonsPage = lazy(() => import('./routes/SeasonsPage.jsx'));
 const PrivacyPage = lazy(() => import('./routes/PrivacyPage.jsx'));
 const NotFound = lazy(() => import('./routes/NotFound.jsx'));
 
@@ -121,6 +124,38 @@ createRoot(document.getElementById('root')).render(
                       element={
                         <Suspense fallback={<RouteFallback />}>
                           <ForgePage />
+                        </Suspense>
+                      }
+                    />
+                    <Route
+                      path="lessons"
+                      element={
+                        <Suspense fallback={<RouteFallback />}>
+                          <LessonsPage />
+                        </Suspense>
+                      }
+                    />
+                    <Route
+                      path="lessons/:id"
+                      element={
+                        <Suspense fallback={<RouteFallback />}>
+                          <LessonsPage />
+                        </Suspense>
+                      }
+                    />
+                    <Route
+                      path="digest"
+                      element={
+                        <Suspense fallback={<RouteFallback />}>
+                          <DigestPage />
+                        </Suspense>
+                      }
+                    />
+                    <Route
+                      path="seasons"
+                      element={
+                        <Suspense fallback={<RouteFallback />}>
+                          <SeasonsPage />
                         </Suspense>
                       }
                     />

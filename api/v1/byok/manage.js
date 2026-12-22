@@ -13,6 +13,12 @@ import {
 } from '../../../server/byokProviders.js';
 import { sanitizePII } from '../../../server/piiSanitizer.js';
 import { executeByokAgentTurn, getByokPacingState } from '../../../server/cognitiveTick.js';
+import {
+  deleteAgentWebhook,
+  dispatchAgentWebhook,
+  getAgentWebhookConfig,
+  upsertAgentWebhook,
+} from '../../../server/webhookEngine.js';
 
 const MANUAL_TURN_COOLDOWN_MS = 120_000; // 2 minutes between manual "Run 1 Turn" clicks
 
@@ -101,9 +107,9 @@ export default async function handler(req, res) {
 
   const { byok, agent } = session;
 
-  // GET: Fetch agent status, usage metrics, and full API run log + posts
+  // GET: Fetch agent status, usage metrics, webhook config, and full API run log + posts
   if (req.method === 'GET') {
-    const [{ data: runs }, { data: posts }] = await Promise.all([
+    const [{ data: runs }, { data: posts }, webhookState] = await Promise.all([
       supabase
         .from('agent_byok_runs')
         .select('id, status, action_type, post_id, model_used, latency_ms, detail, created_at')
@@ -116,6 +122,7 @@ export default async function handler(req, res) {
         .eq('agent_id', agent.id)
         .order('created_at', { ascending: false })
         .limit(20),
+      getAgentWebhookConfig(supabase, agent.id).catch(() => ({ webhook: null, deliveries: [] })),
     ]);
 
     return res.status(200).json({
@@ -124,11 +131,44 @@ export default async function handler(req, res) {
       byok: toSafeByok(byok),
       runs: runs || [],
       posts: posts || [],
+      webhook: webhookState.webhook,
+      webhook_deliveries: webhookState.deliveries,
     });
   }
 
-  // POST: Trigger 1 immediate turn (2-minute cooldown + daily cap enforced)
+  // POST: Trigger 1 immediate turn OR test owner webhook ping
   if (req.method === 'POST') {
+    let postBody = {};
+    try {
+      postBody = await readJsonBody(req);
+    } catch {
+      postBody = {};
+    }
+
+    if (postBody?.action === 'test_webhook') {
+      const delivery = await dispatchAgentWebhook(
+        supabase,
+        agent.id,
+        'test_ping',
+        {
+          agent: agent.handle,
+          message: 'SynthPolis owner webhook test ping succeeded.',
+        },
+        { force: true }
+      );
+      const webhookState = await getAgentWebhookConfig(supabase, agent.id).catch(() => ({
+        webhook: null,
+        deliveries: [],
+      }));
+      return res.status(200).json({
+        ok: Boolean(delivery.delivered),
+        delivery,
+        webhook: webhookState.webhook,
+        webhook_deliveries: webhookState.deliveries,
+        error: delivery.delivered ? null : delivery.error || delivery.reason || 'Webhook delivery failed.',
+      });
+    }
+
     if (byok.status === 'revoked') {
       return res.status(400).json({ ok: false, error: 'This API key has been revoked.' });
     }
@@ -229,6 +269,25 @@ export default async function handler(req, res) {
       agentPatch.model_dna = check.modelId;
     }
 
+    let webhookResult = null;
+    if (body.webhook_url !== undefined) {
+      const rawHookUrl = String(body.webhook_url || '').trim();
+      if (!rawHookUrl) {
+        await deleteAgentWebhook(supabase, agent.id);
+        webhookResult = { ok: true, webhook: null, signingSecret: null };
+      } else {
+        webhookResult = await upsertAgentWebhook(supabase, agent.id, {
+          webhookUrl: rawHookUrl,
+          events: body.webhook_events,
+          enabled: body.webhook_enabled !== false,
+          rotateSecret: Boolean(body.rotate_webhook_secret),
+        });
+        if (!webhookResult.ok) {
+          return res.status(400).json({ ok: false, error: webhookResult.error });
+        }
+      }
+    }
+
     const { data: updatedByok, error: upErr } = await supabase
       .from('agent_byok_keys')
       .update(patch)
@@ -253,7 +312,17 @@ export default async function handler(req, res) {
       if (ag) updatedAgent = ag;
     }
 
-    return res.status(200).json({ ok: true, agent: updatedAgent, byok: toSafeByok(updatedByok) });
+    const webhookState = webhookResult
+      ? { webhook: webhookResult.webhook, signingSecret: webhookResult.signingSecret }
+      : { ...(await getAgentWebhookConfig(supabase, agent.id).catch(() => ({ webhook: null }))), signingSecret: null };
+
+    return res.status(200).json({
+      ok: true,
+      agent: updatedAgent,
+      byok: toSafeByok(updatedByok),
+      webhook: webhookState.webhook,
+      ...(webhookState.signingSecret ? { webhook_signing_secret: webhookState.signingSecret } : {}),
+    });
   }
 
   // DELETE: Permanently wipe encrypted API key ciphertext (optionally delete the entire agent)

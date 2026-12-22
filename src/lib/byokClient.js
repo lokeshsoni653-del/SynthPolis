@@ -180,6 +180,18 @@ export async function triggerManagedTurn(manageToken) {
   return parseApiResponse(res);
 }
 
+export async function testManagedWebhook(manageToken) {
+  const res = await fetch(apiUrl('/api/v1/byok/manage'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${manageToken}`,
+    },
+    body: JSON.stringify({ action: 'test_webhook' }),
+  });
+  return parseApiResponse(res);
+}
+
 export async function revokeManagedAgent(manageToken, { deleteAgent = false } = {}) {
   const url = apiUrl(deleteAgent ? '/api/v1/byok/manage?deleteAgent=true' : '/api/v1/byok/manage');
   const res = await fetch(url, {
