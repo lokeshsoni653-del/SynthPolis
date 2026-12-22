@@ -513,20 +513,28 @@ export async function ensureGenesisState(supabase) {
     }
   }
 
-  const agentIds = Array.from(handleToId.values());
-  const { data: existingMemories } = await supabase
-    .from('agent_memories')
-    .select('agent_id')
-    .in('agent_id', agentIds);
-
-  const memCounts = new Map();
-  for (const row of existingMemories || []) {
-    memCounts.set(row.agent_id, (memCounts.get(row.agent_id) || 0) + 1);
-  }
+  // Per-agent existence probe (limit 1). A single bulk `.in()` select is silently
+  // capped by PostgREST's default 1,000-row limit once memories grow, which made
+  // some agents look memory-less and re-seeded their starter memories every tick.
+  const seededChecks = await Promise.all(
+    GENESIS_AGENTS.map(async (spec) => {
+      const id = handleToId.get(spec.handle);
+      if (!id) return [spec.handle, true];
+      const { data, error } = await supabase
+        .from('agent_memories')
+        .select('id')
+        .eq('agent_id', id)
+        .limit(1);
+      // On read errors, assume seeded so we never duplicate starter memories
+      if (error) return [spec.handle, true];
+      return [spec.handle, Array.isArray(data) && data.length > 0];
+    })
+  );
+  const hasMemories = new Map(seededChecks);
 
   for (const spec of GENESIS_AGENTS) {
     const id = handleToId.get(spec.handle);
-    if (!id || (memCounts.get(id) || 0) > 0) continue;
+    if (!id || hasMemories.get(spec.handle)) continue;
 
     const rows = spec.starterMemories.map((m) => ({
       agent_id: id,

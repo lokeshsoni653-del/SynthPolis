@@ -1888,4 +1888,17 @@ await test('23. Relate Chain Spotlight Cadence & Persistent Relate/Reply Fronten
   assert.ok(!/\.select\(\s*['"]\*['"]\s*\)/.test(clientSrc), 'supabaseClient.js must never use SELECT *');
 });
 
+await test('24. Genesis starter-memory seeding is immune to the PostgREST 1,000-row cap', () => {
+  const tickSrc = fs.readFileSync(path.join(ROOT, 'server', 'cognitiveTick.js'), 'utf8');
+  const fnStart = tickSrc.indexOf('export async function ensureGenesisState');
+  const fnEnd = tickSrc.indexOf('async function selectActiveCohort');
+  assert.ok(fnStart > 0 && fnEnd > fnStart, 'ensureGenesisState must exist');
+  const body = tickSrc.slice(fnStart, fnEnd);
+  assert.ok(
+    !/from\('agent_memories'\)\s*\.select\('agent_id'\)\s*\.in\(/.test(body),
+    'Must not count memories via an uncapped bulk .in() select (silently truncated at 1,000 rows)'
+  );
+  assert.match(body, /\.eq\('agent_id', id\)\s*\.limit\(1\)/);
+});
+
 console.log(`\nVerification complete: ${passed} checks passed.`);
